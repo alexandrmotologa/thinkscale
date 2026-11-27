@@ -4,6 +4,9 @@
     selectedSessionId: null,
     selectedBranchId: null,
     selectedStepId: null,
+    searchQuery: '',
+    activeFilter: 'all',
+    zoom: 1.0,
     pareto: [],
     paretoSource: 'live_sessions',
     lastBenchmark: null,
@@ -59,7 +62,7 @@
       $('kpi-requests').textContent = `${st.total_requests ?? 0}`;
       $('kpi-tier-split').textContent = `${st.direct_requests ?? 0} direct / ${st.adaptive_requests ?? 0} adaptive / ${st.multipath_requests ?? 0} tree`;
       $('kpi-pruned').textContent = `${st.pruned_branches ?? 0}`;
-      $('kpi-consensus').textContent = `${st.consensus_exits ?? 0} consensus early exits`;
+      $('kpi-consensus').textContent = `${st.consensus_exits ?? 0} consensus | ${st.cache_hits ?? 0} cache hits`;
       $('kpi-routing-ms').textContent = `${(st.avg_routing_ms ?? 0).toFixed(2)} ms`;
       $('kpi-p95-ms').textContent = `P95: ${(st.p95_routing_ms ?? 0).toFixed(2)} ms`;
 
@@ -78,7 +81,7 @@
 
   async function refreshSessions(selectNewest = false) {
     try {
-      const data = await api('/api/sessions?limit=50');
+      const data = await api('/api/sessions?limit=100');
       state.sessions = data.sessions || [];
       if (selectNewest && state.sessions.length > 0) {
         state.selectedSessionId = state.sessions[0].id;
@@ -105,21 +108,52 @@
     }
   }
 
+  // Search & Filter controls
+  $('session-search').addEventListener('input', (e) => {
+    state.searchQuery = e.target.value.toLowerCase().trim();
+    renderSessionList();
+  });
+
+  document.querySelectorAll('.filter-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      document.querySelectorAll('.filter-pill').forEach((p) => p.classList.remove('active'));
+      pill.classList.add('active');
+      state.activeFilter = pill.dataset.filter || 'all';
+      renderSessionList();
+    });
+  });
+
+  function filteredSessions() {
+    return state.sessions.filter((s) => {
+      if (state.activeFilter === 'mcts' && s.strategy !== 'mcts') return false;
+      if (state.activeFilter === 'pruned' && !(s.pruned_count > 0)) return false;
+      if (state.activeFilter === 'consensus' && !s.consensus_reached) return false;
+      if (state.activeFilter === 'cached' && !s.cache_hit) return false;
+      if (state.searchQuery) {
+        const hay = `${s.prompt || ''} ${s.model || ''} ${s.target_model || ''} ${s.id || ''}`.toLowerCase();
+        if (!hay.includes(state.searchQuery)) return false;
+      }
+      return true;
+    });
+  }
+
   function renderSessionList() {
     const container = $('session-list');
     container.innerHTML = '';
-    if (state.sessions.length === 0) {
-      container.innerHTML = '<p class="muted-note" style="padding:12px;">No sessions yet.</p>';
+    const rows = filteredSessions();
+    if (rows.length === 0) {
+      container.innerHTML = '<p class="muted-note" style="padding:12px;">No matching sessions.</p>';
       return;
     }
-    state.sessions.forEach((sess) => {
+    rows.forEach((sess) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `session-row${sess.id === state.selectedSessionId ? ' selected' : ''}`;
+      const cacheTag = sess.cache_hit ? ' | HIT' : '';
       btn.innerHTML = `
         <div class="session-prompt" title="${escapeHTML(sess.prompt)}">${escapeHTML(sess.prompt || '(empty prompt)')}</div>
         <div class="session-row-meta">
-          <span class="strat-pill strat-${escapeHTML(sess.strategy)}">${escapeHTML(sess.strategy)}</span>
+          <span class="strat-pill strat-${escapeHTML(sess.strategy)}">${escapeHTML(sess.strategy)}${cacheTag}</span>
           <span class="tabular">H=${(sess.hardness ?? 0).toFixed(2)} | -${sess.saved_tokens ?? 0} tok</span>
         </div>
       `;
@@ -127,6 +161,7 @@
         state.selectedSessionId = sess.id;
         state.selectedBranchId = null;
         state.selectedStepId = null;
+        $('branch-diff-panel').hidden = true;
         renderSessionList();
         renderSelectedTree();
       });
@@ -134,16 +169,36 @@
     });
   }
 
+  // Zoom controls
+  function applyZoom() {
+    $('tree-zoom-stage').style.transform = `scale(${state.zoom})`;
+    $('btn-zoom-reset').textContent = `${Math.round(state.zoom * 100)}%`;
+  }
+  $('btn-zoom-in').addEventListener('click', () => {
+    state.zoom = Math.min(1.8, Math.round((state.zoom + 0.15) * 100) / 100);
+    applyZoom();
+  });
+  $('btn-zoom-out').addEventListener('click', () => {
+    state.zoom = Math.max(0.55, Math.round((state.zoom - 0.15) * 100) / 100);
+    applyZoom();
+  });
+  $('btn-zoom-reset').addEventListener('click', () => {
+    state.zoom = 1.0;
+    applyZoom();
+  });
+
   function renderSelectedTree() {
     const svg = $('tree-svg');
     const empty = $('tree-empty');
     const badges = $('active-session-badges');
+    const compareBtn = $('btn-compare-branches');
     const sess = state.sessions.find((s) => s.id === state.selectedSessionId);
 
     if (!sess) {
       svg.innerHTML = '';
       svg.style.display = 'none';
       empty.hidden = false;
+      compareBtn.disabled = true;
       $('active-session-title').textContent = 'Reasoning Tree';
       badges.innerHTML = '';
       $('btn-prune-branch').disabled = true;
@@ -153,14 +208,31 @@
     svg.style.display = 'block';
     empty.hidden = true;
     $('active-session-title').textContent = sess.id;
+    const modelNote = sess.target_model && sess.target_model !== sess.model ? `Model=${sess.target_model}` : `Model=${sess.model}`;
+    const cacheBadge = sess.cache_hit ? `<span class="meta-pill accent-emerald">Cache HIT</span>` : '';
     badges.innerHTML = `
       <span class="strat-pill strat-${escapeHTML(sess.strategy)}">${escapeHTML(sess.strategy)}</span>
       <span class="meta-pill tabular">H(Q)=${(sess.hardness ?? 0).toFixed(3)}</span>
       <span class="meta-pill tabular">Budget=${sess.budget}</span>
-      <span class="meta-pill tabular">Saved=${sess.saved_tokens ?? 0} tok</span>
+      <span class="meta-pill">${escapeHTML(modelNote)}</span>
+      ${cacheBadge}
     `;
 
     const branches = sess.branches || [];
+    compareBtn.disabled = branches.length < 2;
+
+    if (sess.cache_hit && branches.length === 0) {
+      svg.setAttribute('viewBox', '0 0 680 280');
+      svg.setAttribute('width', 680);
+      svg.setAttribute('height', 280);
+      svg.innerHTML =
+        `<line x1="170" y1="140" x2="360" y2="140" stroke="#34d399" stroke-width="2" stroke-dasharray="5 3" />` +
+        renderSVGNode({ x: 115, y: 140, w: 120, h: 52, title: 'Prompt', sub: `H=${(sess.hardness ?? 0).toFixed(2)}`, color: '#38bdf8', selected: false, dataAttr: '' }) +
+        renderSVGNode({ x: 430, y: 140, w: 150, h: 52, title: 'Cache HIT', sub: `Saved ${sess.saved_tokens} tok`, color: '#34d399', selected: false, dataAttr: '' });
+      renderInspector(sess);
+      return;
+    }
+
     const maxSteps = Math.max(1, ...branches.map((b) => (b.steps ? b.steps.length + (b.depth || 0) : 0)));
     const colWidth = 175;
     const rowHeight = 96;
@@ -178,7 +250,6 @@
     const stepCoords = new Map();
 
     const parts = [];
-    // Draw edges and nodes per branch
     branches.forEach((br, bi) => {
       const by = padY + bi * rowHeight + rowHeight / 2;
       const brColor = statusColor(br.status);
@@ -195,7 +266,6 @@
 
       parts.push(`<path d="M ${fromX} ${fromY} C ${(fromX + startX) / 2} ${fromY}, ${(fromX + startX) / 2} ${by}, ${startX - 58} ${by}" fill="none" stroke="${brColor}" stroke-opacity="0.6" stroke-width="2" />`);
 
-      // Branch header node
       const brSelected = state.selectedBranchId === br.id && !state.selectedStepId;
       parts.push(renderSVGNode({
         x: startX,
@@ -233,7 +303,6 @@
         prevX = sx + 56;
       });
 
-      // Candidate Answer leaf
       if (br.candidate_answer) {
         const ax = startX + (steps.length + 1) * colWidth;
         parts.push(`<line x1="${prevX}" y1="${by}" x2="${ax - 56}" y2="${by}" stroke="${brColor}" stroke-width="2" stroke-dasharray="4 3" />`);
@@ -251,7 +320,6 @@
       }
     });
 
-    // Root prompt node
     parts.push(renderSVGNode({
       x: rootX,
       y: rootY,
@@ -276,6 +344,48 @@
 
     renderInspector(sess);
   }
+
+  // Branch Diff View
+  $('btn-compare-branches').addEventListener('click', () => {
+    const sess = state.sessions.find((s) => s.id === state.selectedSessionId);
+    if (!sess || !(sess.branches && sess.branches.length >= 2)) return;
+    const winner = sess.branches.find((b) => b.id === sess.winner_branch_id) || sess.branches[0];
+    const rejected = sess.branches.find((b) => b.id !== winner.id && (b.status === 'pruned_prm' || b.status === 'failed')) ||
+      sess.branches.find((b) => b.id !== winner.id);
+
+    const renderCol = (label, br, cls) => {
+      const stepsHTML = (br.steps || []).map((st) => `
+        <div class="diff-step${st.pruned_at_step ? ' failed' : ''}">
+          <div class="session-row-meta">
+            <strong>Step ${st.index}</strong>
+            <span class="tabular">r=${st.step_score.toFixed(2)} | C=${st.cumulative_score.toFixed(2)}</span>
+          </div>
+          <div style="margin-top:4px;">${escapeHTML(st.content)}</div>
+          <div class="kpi-sub" style="margin-top:4px;">${escapeHTML(st.reason)}</div>
+        </div>
+      `).join('');
+      return `
+        <div class="diff-col">
+          <div class="session-row-meta">
+            <strong class="${cls}">${escapeHTML(label)} (${escapeHTML(br.id)})</strong>
+            <span class="tabular">${escapeHTML(br.status)} | C=${(br.cumulative_score ?? 0).toFixed(2)}</span>
+          </div>
+          ${br.status_reason ? `<div class="kpi-sub accent-crimson">${escapeHTML(br.status_reason)}</div>` : ''}
+          ${stepsHTML || '<p class="muted-note">No discrete steps recorded.</p>'}
+          <div><span class="kpi-label">Answer:</span> <code>${escapeHTML(br.candidate_answer || br.answer_text || '(none)')}</code></div>
+        </div>
+      `;
+    };
+
+    $('branch-diff-body').innerHTML =
+      renderCol('Winner Trajectory', winner, 'accent-cyan') +
+      renderCol('Comparison Trajectory', rejected, 'accent-crimson');
+    $('branch-diff-panel').hidden = false;
+  });
+
+  $('btn-close-diff').addEventListener('click', () => {
+    $('branch-diff-panel').hidden = true;
+  });
 
   function renderSVGNode({ x, y, w, h, title, sub, color, selected, dataAttr }) {
     const strokeW = selected ? 2.6 : 1.5;
@@ -396,7 +506,6 @@
     const toY = (accPct) => mt + (1 - Math.max(0, Math.min(100, accPct)) / 100) * ph;
 
     let out = '';
-    // Grid lines
     for (let v = 0; v <= 100; v += 25) {
       const y = toY(v);
       const x = toX(v);
@@ -408,7 +517,6 @@
     out += `<text x="${w / 2}" y="${h - 10}" text-anchor="middle" fill="#9aa8bc" font-size="12" font-family="Inter, sans-serif">Reasoning Token Savings (%)</text>`;
     out += `<text x="16" y="${h / 2}" transform="rotate(-90 16 ${h / 2})" text-anchor="middle" fill="#9aa8bc" font-size="12" font-family="Inter, sans-serif">Accuracy (%)</text>`;
 
-    // Connect Pareto-optimal frontier points
     const frontier = pts.filter((p) => p.is_pareto_optimal).sort((a, b) => a.token_savings_pct - b.token_savings_pct);
     if (frontier.length >= 2) {
       const d = frontier.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${toX(p.token_savings_pct)} ${toY(p.accuracy_pct)}`).join(' ');
@@ -439,6 +547,10 @@
   function populatePolicyForm(p) {
     $('pol-strategy').value = p.strategy || 'auto';
     $('pol-rollouts').value = p.rollouts ?? 3;
+    $('pol-max-depth').value = p.max_depth ?? 2;
+    $('pol-fork-mode').value = p.fork_mode || 'auto';
+    $('pol-fast-model').value = p.fast_model || '';
+    $('pol-cache-ttl').value = p.cache_ttl_seconds ?? 300;
     $('pol-min-budget').value = p.min_budget ?? 256;
     $('pol-max-budget').value = p.max_budget ?? 16384;
     $('pol-gamma').value = p.gamma ?? 1.8;
@@ -450,6 +562,8 @@
     $('pol-hard').value = p.hard_threshold ?? 0.70;
     $('pol-budget-cap').checked = Boolean(p.enable_budget_cap);
     $('pol-logprob-probe').checked = Boolean(p.enable_logprob_probe);
+    $('pol-cache-enabled').checked = Boolean(p.cache_enabled);
+    $('pol-keep-alive').checked = Boolean(p.stream_keep_alive);
   }
 
   $('pol-gamma').addEventListener('input', (e) => { $('val-gamma').textContent = Number(e.target.value).toFixed(1); });
@@ -466,6 +580,10 @@
         body: JSON.stringify({
           strategy: $('pol-strategy').value,
           rollouts: Number($('pol-rollouts').value),
+          max_depth: Number($('pol-max-depth').value),
+          fork_mode: $('pol-fork-mode').value,
+          fast_model: $('pol-fast-model').value,
+          cache_ttl_seconds: Number($('pol-cache-ttl').value),
           min_budget: Number($('pol-min-budget').value),
           max_budget: Number($('pol-max-budget').value),
           gamma: Number($('pol-gamma').value),
@@ -474,6 +592,8 @@
           hard_threshold: Number($('pol-hard').value),
           enable_budget_cap: $('pol-budget-cap').checked,
           enable_logprob_probe: $('pol-logprob-probe').checked,
+          cache_enabled: $('pol-cache-enabled').checked,
+          stream_keep_alive: $('pol-keep-alive').checked,
         }),
       });
       state.policy = updated;
@@ -498,9 +618,9 @@
           <div class="kv-cell"><span>Hardness H(Q)</span><strong class="tabular accent-cyan">${res.hardness.toFixed(3)}</strong></div>
           <div class="kv-cell"><span>Allocated Budget</span><strong class="tabular">${res.budget} tok</strong></div>
           <div class="kv-cell"><span>Selected Tier</span><strong>${escapeHTML(res.strategy)} (${escapeHTML(res.reasoning_effort)})</strong></div>
+          <div class="kv-cell"><span>Target Model</span><strong>${escapeHTML(res.target_model || 'default')}</strong></div>
           <div class="kv-cell"><span>Classifier Latency</span><strong class="tabular accent-emerald">${res.latency_ms.toFixed(3)} ms</strong></div>
-          <div class="kv-cell"><span>Constraint Hits</span><strong class="tabular">${f.constraint_hits ?? 0}</strong></div>
-          <div class="kv-cell"><span>Symbolic / Code Hits</span><strong class="tabular">${(f.symbolic_hits ?? 0) + (f.code_hits ?? 0)}</strong></div>
+          <div class="kv-cell"><span>Constraint / Sym Hits</span><strong class="tabular">${f.constraint_hits ?? 0} / ${(f.symbolic_hits ?? 0) + (f.code_hits ?? 0)}</strong></div>
         </div>
       `;
     } catch (err) {
@@ -528,13 +648,14 @@
       });
       state.lastPlaygroundSessionId = sess.id;
       $('btn-inspect-pg-tree').disabled = false;
-      status.textContent = `Completed session ${sess.id} in ${sess.total_ms} ms.`;
+      const hitText = sess.cache_hit ? ' (Cache HIT)' : '';
+      status.textContent = `Completed session ${sess.id} in ${sess.total_ms} ms${hitText}.`;
       out.innerHTML = `
         <div class="kv-grid">
-          <div class="kv-cell"><span>Strategy</span><strong>${escapeHTML(sess.strategy)}</strong></div>
+          <div class="kv-cell"><span>Strategy</span><strong>${escapeHTML(sess.strategy)}${hitText}</strong></div>
           <div class="kv-cell"><span>Hardness / Budget</span><strong class="tabular">${sess.hardness.toFixed(3)} / ${sess.budget} tok</strong></div>
           <div class="kv-cell"><span>Saved Tokens</span><strong class="tabular accent-emerald">${sess.saved_tokens} tok</strong></div>
-          <div class="kv-cell"><span>Branches / Pruned</span><strong class="tabular">${(sess.branches || []).length} / ${sess.pruned_count}</strong></div>
+          <div class="kv-cell"><span>Target Model</span><strong>${escapeHTML(sess.target_model || sess.model)}</strong></div>
         </div>
         <div>
           <span class="kpi-label">Winning Output</span>
@@ -666,7 +787,6 @@
       .replace(/"/g, '&quot;');
   }
 
-  // Initial load
   refreshOverview();
   refreshSessions(true);
   refreshPareto();

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/alexandrmotologa/thinkscale/pkg/bench"
@@ -57,6 +58,9 @@ func NewServer(
 	if err != nil {
 		return nil, err
 	}
+	if orch != nil && orch.Cache() != nil && store != nil {
+		store.AttachCache(orch.Cache())
+	}
 	return &Server{
 		policy:     policy,
 		client:     client,
@@ -72,13 +76,11 @@ func NewServer(
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
-	// OpenAI-compatible proxy & observability routes
 	mux.HandleFunc("/v1/chat/completions", s.handleChatCompletions)
 	mux.HandleFunc("/v1/models", s.handleModels)
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/metrics", metrics.PrometheusHandler(s.store))
 
-	// Cockpit API & embedded UI routes
 	if s.opts.EnableCockpit {
 		mux.HandleFunc("/api/overview", s.handleOverview)
 		mux.HandleFunc("/api/sessions", s.handleSessions)
@@ -88,6 +90,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("/api/playground", s.handlePlayground)
 		mux.HandleFunc("/api/benchmark", s.handleBenchmark)
 		mux.HandleFunc("/api/pareto", s.handlePareto)
+		mux.HandleFunc("/api/export/dpo", s.handleExportDPO)
 		mux.HandleFunc("/api/events", s.handleSSEEvents)
 		mux.Handle("/", s.webHandler)
 	}
@@ -148,35 +151,54 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	policy := s.policy.Get()
+	policy, bypassCache, err := applyHeaderOverrides(s.policy.Get(), r.Header)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	execCtx := r.Context()
+	if bypassCache {
+		execCtx = rollout.WithBypassCache(execCtx)
+	}
+
 	auth := r.Header.Get("Authorization")
 	prompt := gateway.LastUserPrompt(&req)
-	assess := s.classifier.Assess(r.Context(), policy, auth, req.Model, req.Messages, prompt)
+	assess := s.classifier.Assess(execCtx, policy, auth, req.Model, req.Messages, prompt)
 
 	if !req.Stream {
-		res, err := s.orch.Execute(r.Context(), policy, assess, auth, req, nil)
+		res, err := s.orch.Execute(execCtx, policy, assess, auth, req, nil)
 		if err != nil {
 			writeJSONError(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		gateway.WriteThinkscaleHeaders(w, res.Session.ID, assess.Hardness, assess.Budget, string(assess.Strategy), assess.LatencyMs, res.Session.SavedTokens)
+		gateway.WriteThinkscaleHeaders(w, res.Session.ID, assess.Hardness, assess.Budget, string(assess.Strategy), assess.LatencyMs, res.Session.SavedTokens, res.Session.TargetModel, res.Session.CacheHit)
 		writeJSON(w, http.StatusOK, res.Response)
 		return
 	}
 
-	// Streaming SSE response
 	flusher, _ := w.(http.Flusher)
-	gateway.WriteThinkscaleHeaders(w, "pending", assess.Hardness, assess.Budget, string(assess.Strategy), assess.LatencyMs, 0)
+	gateway.WriteThinkscaleHeaders(w, "pending", assess.Hardness, assess.Budget, string(assess.Strategy), assess.LatencyMs, 0, assess.TargetModel, false)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 
+	var sseMu sync.Mutex
+	execCtx = rollout.WithKeepAlive(execCtx, func(sessionID, branchID string, step rollout.StepNode) {
+		sseMu.Lock()
+		_, _ = fmt.Fprintf(w, ": thinkscale-progress session=%s branch=%s step=%d score=%.2f\n\n", sessionID, branchID, step.Index, step.Cumulative)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		sseMu.Unlock()
+	})
+
 	streamID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
 	sentRole := false
 
-	res, err := s.orch.Execute(r.Context(), policy, assess, auth, req, func(ev gateway.StreamEvent) error {
-		if ev.Text == "" {
+	res, err := s.orch.Execute(execCtx, policy, assess, auth, req, func(ev gateway.StreamEvent) error {
+		if ev.Text == "" && len(ev.ToolCalls) == 0 {
 			return nil
 		}
 		var delta gateway.Delta
@@ -184,62 +206,114 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			delta.Role = "assistant"
 			sentRole = true
 		}
+		if len(ev.ToolCalls) > 0 {
+			delta.ToolCalls = ev.ToolCalls
+		}
 		if ev.Phase == gateway.PhaseThinking {
 			delta.ReasoningContent = ev.Text
 		} else if ev.Phase == gateway.PhaseAnswer {
 			delta.Content = ev.Text
-		} else {
+		} else if len(ev.ToolCalls) == 0 {
 			return nil
 		}
-		return gateway.WriteSSEChunk(w, flusher, gateway.FormatUnixChunk(streamID, req.Model, delta, nil, nil))
+		sseMu.Lock()
+		defer sseMu.Unlock()
+		return gateway.WriteSSEChunk(w, flusher, gateway.FormatUnixChunk(streamID, assess.TargetModel, delta, nil, nil))
 	})
 	if err != nil {
-		_ = gateway.WriteSSEChunk(w, flusher, gateway.FormatUnixChunk(streamID, req.Model, gateway.Delta{Content: "\n[thinkscale error: " + err.Error() + "]"}, nil, nil))
+		sseMu.Lock()
+		_ = gateway.WriteSSEChunk(w, flusher, gateway.FormatUnixChunk(streamID, assess.TargetModel, gateway.Delta{Content: "\n[thinkscale error: " + err.Error() + "]"}, nil, nil))
 		gateway.WriteSSEDone(w, flusher)
+		sseMu.Unlock()
 		return
 	}
 
-	// Multi-path rollouts (Best-of-N / MCTS) buffer until consensus/winner selection;
-	// emit the selected winning trajectory now if no deltas were streamed yet.
 	if !sentRole && res != nil {
 		var winThinking string
+		var winTools []gateway.ToolCall
 		for _, br := range res.Session.Branches {
 			if br.ID == res.Session.WinnerBranchID {
 				winThinking = br.ThinkingText
+				winTools = br.ToolCalls
 				break
 			}
 		}
+		sseMu.Lock()
 		if winThinking != "" {
-			_ = gateway.WriteSSEChunk(w, flusher, gateway.FormatUnixChunk(res.Session.ID, req.Model, gateway.Delta{
+			_ = gateway.WriteSSEChunk(w, flusher, gateway.FormatUnixChunk(res.Session.ID, assess.TargetModel, gateway.Delta{
 				Role:             "assistant",
 				ReasoningContent: winThinking,
 			}, nil, nil))
 			sentRole = true
 		}
-		if res.Session.WinningAnswer != "" {
-			d := gateway.Delta{Content: res.Session.WinningAnswer}
+		if res.Session.WinningAnswer != "" || len(winTools) > 0 {
+			d := gateway.Delta{Content: res.Session.WinningAnswer, ToolCalls: winTools}
 			if !sentRole {
 				d.Role = "assistant"
 				sentRole = true
 			}
-			_ = gateway.WriteSSEChunk(w, flusher, gateway.FormatUnixChunk(res.Session.ID, req.Model, d, nil, nil))
+			_ = gateway.WriteSSEChunk(w, flusher, gateway.FormatUnixChunk(res.Session.ID, assess.TargetModel, d, nil, nil))
 		}
+		sseMu.Unlock()
 	}
 
 	stop := "stop"
-	_ = gateway.WriteSSEChunk(w, flusher, gateway.FormatUnixChunk(res.Session.ID, req.Model, gateway.Delta{}, &stop, &res.Response.Usage))
+	if res != nil && len(res.Response.Choices) > 0 && res.Response.Choices[0].FinishReason != "" {
+		stop = res.Response.Choices[0].FinishReason
+	}
+	sseMu.Lock()
+	_ = gateway.WriteSSEChunk(w, flusher, gateway.FormatUnixChunk(res.Session.ID, assess.TargetModel, gateway.Delta{}, &stop, &res.Response.Usage))
 	gateway.WriteSSEDone(w, flusher)
+	sseMu.Unlock()
+}
+
+func applyHeaderOverrides(base config.Policy, h http.Header) (config.Policy, bool, error) {
+	var patch config.PolicyPatch
+	hasPatch := false
+
+	if v := strings.TrimSpace(h.Get("X-Thinkscale-Strategy")); v != "" {
+		s := config.Strategy(strings.ToLower(v))
+		patch.Strategy = &s
+		hasPatch = true
+	}
+	if v := strings.TrimSpace(h.Get("X-Thinkscale-Rollouts")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return base, false, fmt.Errorf("invalid X-Thinkscale-Rollouts header: %w", err)
+		}
+		patch.Rollouts = &n
+		hasPatch = true
+	}
+	if v := strings.TrimSpace(h.Get("X-Thinkscale-Max-Budget")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return base, false, fmt.Errorf("invalid X-Thinkscale-Max-Budget header: %w", err)
+		}
+		patch.MaxBudget = &n
+		hasPatch = true
+	}
+
+	bypassCache := false
+	if v := strings.ToLower(strings.TrimSpace(h.Get("X-Thinkscale-No-Cache"))); v == "1" || v == "true" || v == "yes" {
+		bypassCache = true
+	}
+
+	if !hasPatch {
+		return base, bypassCache, nil
+	}
+	next, err := base.ApplyPatch(patch)
+	return next, bypassCache, err
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"stats":          s.store.Overview(),
-		"policy":         s.policy.Get(),
-		"upstream_url":   s.clientURL(),
-		"default_model":  s.opts.DefaultModel,
-		"read_only":      s.opts.ReadOnly,
-		"dataset_path":   s.opts.DatasetPath,
-		"recent_count":   len(s.store.ListSessions(50)),
+		"stats":         s.store.Overview(),
+		"policy":        s.policy.Get(),
+		"upstream_url":  s.clientURL(),
+		"default_model": s.opts.DefaultModel,
+		"read_only":     s.opts.ReadOnly,
+		"dataset_path":  s.opts.DatasetPath,
+		"recent_count":  len(s.store.ListSessions(50)),
 	})
 }
 
@@ -281,10 +355,6 @@ func (s *Server) handleSessionSubresource(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if len(parts) == 3 && parts[1] == "branches" && r.Method == http.MethodPost {
-		writeJSONError(w, http.StatusNotFound, "missing /prune action")
-		return
-	}
 	if len(parts) == 4 && parts[1] == "branches" && parts[3] == "prune" && r.Method == http.MethodPost {
 		branchID := parts[2]
 		if s.orch == nil {
@@ -322,8 +392,13 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if s.orch != nil && patch.PRMEndpoint != nil {
-			s.orch.PRMScorer().SetEndpoint(updated.PRMEndpoint)
+		if s.orch != nil {
+			if patch.PRMEndpoint != nil {
+				s.orch.PRMScorer().SetEndpoint(updated.PRMEndpoint)
+			}
+			if s.orch.Cache() != nil {
+				s.orch.Cache().Configure(updated.CacheMaxEntries, time.Duration(updated.CacheTTLSeconds)*time.Second)
+			}
 		}
 		s.store.EmitEvent(rollout.LiveEvent{
 			Type:      "policy_updated",
@@ -342,8 +417,9 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var payload struct {
-		Prompt string `json:"prompt"`
-		Model  string `json:"model"`
+		Prompt   string            `json:"prompt"`
+		Model    string            `json:"model"`
+		Messages []gateway.Message `json:"messages,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON")
@@ -353,8 +429,15 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 	if model == "" {
 		model = s.opts.DefaultModel
 	}
-	msgs := []gateway.Message{{Role: "user", Content: payload.Prompt}}
-	assess := s.classifier.Assess(r.Context(), s.policy.Get(), r.Header.Get("Authorization"), model, msgs, payload.Prompt)
+	msgs := payload.Messages
+	if len(msgs) == 0 {
+		msgs = []gateway.Message{{Role: "user", Content: payload.Prompt}}
+	}
+	prompt := payload.Prompt
+	if prompt == "" {
+		prompt = gateway.LastUserPrompt(&gateway.ChatCompletionRequest{Messages: msgs})
+	}
+	assess := s.classifier.Assess(r.Context(), s.policy.Get(), r.Header.Get("Authorization"), model, msgs, prompt)
 	writeJSON(w, http.StatusOK, assess)
 }
 
@@ -371,6 +454,7 @@ func (s *Server) handlePlayground(w http.ResponseWriter, r *http.Request) {
 		Prompt      string   `json:"prompt"`
 		Model       string   `json:"model"`
 		Temperature *float64 `json:"temperature,omitempty"`
+		NoCache     bool     `json:"no_cache,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON")
@@ -389,9 +473,13 @@ func (s *Server) handlePlayground(w http.ResponseWriter, r *http.Request) {
 		Messages:    []gateway.Message{{Role: "user", Content: payload.Prompt}},
 		Temperature: payload.Temperature,
 	}
+	ctx := r.Context()
+	if payload.NoCache {
+		ctx = rollout.WithBypassCache(ctx)
+	}
 	policy := s.policy.Get()
-	assess := s.classifier.Assess(r.Context(), policy, r.Header.Get("Authorization"), model, req.Messages, payload.Prompt)
-	res, err := s.orch.Execute(r.Context(), policy, assess, r.Header.Get("Authorization"), req, nil)
+	assess := s.classifier.Assess(ctx, policy, r.Header.Get("Authorization"), model, req.Messages, payload.Prompt)
+	res, err := s.orch.Execute(ctx, policy, assess, r.Header.Get("Authorization"), req, nil)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
 		return
@@ -462,6 +550,23 @@ func (s *Server) handlePareto(w http.ResponseWriter, r *http.Request) {
 		"source": source,
 		"points": pts,
 	})
+}
+
+func (s *Server) handleExportDPO(w http.ResponseWriter, r *http.Request) {
+	sessions := s.store.ListSessions(250)
+	pairs := rollout.ExtractDPOPairs(sessions)
+
+	w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="thinkscale_dpo_pairs.jsonl"`)
+	w.Header().Set("X-Thinkscale-DPO-Count", strconv.Itoa(len(pairs)))
+
+	for _, p := range pairs {
+		b, err := json.Marshal(p)
+		if err != nil {
+			continue
+		}
+		_, _ = w.Write(append(b, '\n'))
+	}
 }
 
 func (s *Server) handleSSEEvents(w http.ResponseWriter, r *http.Request) {

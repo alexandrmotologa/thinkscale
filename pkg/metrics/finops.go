@@ -10,17 +10,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alexandrmotologa/thinkscale/pkg/cache"
 	"github.com/alexandrmotologa/thinkscale/pkg/rollout"
 )
 
 const defaultMaxSessions = 250
 
-// OverviewStats summarizes live FinOps, latency, pruning, and memory metrics.
+// OverviewStats summarizes live FinOps, latency, pruning, cache, and memory metrics.
 type OverviewStats struct {
 	TotalRequests        int64   `json:"total_requests"`
 	DirectRequests       int64   `json:"direct_requests"`
 	AdaptiveRequests     int64   `json:"adaptive_requests"`
 	MultiPathRequests    int64   `json:"multipath_requests"`
+	CachedRequests       int64   `json:"cached_requests"`
 	TotalPromptTokens    int64   `json:"total_prompt_tokens"`
 	TotalReasoningTokens int64   `json:"total_reasoning_tokens"`
 	TotalAnswerTokens    int64   `json:"total_answer_tokens"`
@@ -32,6 +34,9 @@ type OverviewStats struct {
 	ConsensusExits       int64   `json:"consensus_exits"`
 	AvgRoutingMs         float64 `json:"avg_routing_ms"`
 	P95RoutingMs         float64 `json:"p95_routing_ms"`
+	CacheHits            int64   `json:"cache_hits"`
+	CacheMisses          int64   `json:"cache_misses"`
+	CacheEntries         int     `json:"cache_entries"`
 	HeapAllocMB          float64 `json:"heap_alloc_mb"`
 	SysMemMB             float64 `json:"sys_mem_mb"`
 	Goroutines           int     `json:"goroutines"`
@@ -47,6 +52,7 @@ type Store struct {
 	sessions    map[string]*rollout.SessionTrace
 	pareto      []ParetoPoint
 	traceFile   string
+	cache       *cache.ReasoningCache
 
 	subMu       sync.Mutex
 	subscribers map[chan rollout.LiveEvent]struct{}
@@ -64,6 +70,13 @@ func NewStore(traceFile string) *Store {
 		s.loadTraceFile(traceFile)
 	}
 	return s
+}
+
+// AttachCache links a ReasoningCache so Overview reports live cache statistics.
+func (s *Store) AttachCache(c *cache.ReasoningCache) {
+	s.mu.Lock()
+	s.cache = c
+	s.mu.Unlock()
 }
 
 func (s *Store) loadTraceFile(path string) {
@@ -119,7 +132,6 @@ func (s *Store) EmitEvent(ev rollout.LiveEvent) {
 		select {
 		case ch <- ev:
 		default:
-			// Drop oldest backpressure frame rather than stalling rollout goroutines.
 		}
 	}
 	s.subMu.Unlock()
@@ -172,7 +184,7 @@ func (s *Store) GetSession(id string) (*rollout.SessionTrace, bool) {
 	return sess.Clone(), true
 }
 
-// Overview computes real-time aggregate FinOps and Go runtime memory telemetry.
+// Overview computes real-time aggregate FinOps, cache, and Go runtime memory telemetry.
 func (s *Store) Overview() OverviewStats {
 	s.mu.RLock()
 	var stats OverviewStats
@@ -185,6 +197,9 @@ func (s *Store) Overview() OverviewStats {
 			continue
 		}
 		stats.TotalRequests++
+		if sess.CacheHit {
+			stats.CachedRequests++
+		}
 		switch sess.Strategy {
 		case "direct":
 			stats.DirectRequests++
@@ -206,7 +221,15 @@ func (s *Store) Overview() OverviewStats {
 		}
 		latencies = append(latencies, sess.RoutingMs)
 	}
+	attachedCache := s.cache
 	s.mu.RUnlock()
+
+	if attachedCache != nil {
+		cs := attachedCache.Stats()
+		stats.CacheHits = cs.Hits
+		stats.CacheMisses = cs.Misses
+		stats.CacheEntries = cs.Entries
+	}
 
 	if totalBaseline > 0 {
 		stats.TokenSavingsPct = math.Round((float64(stats.TotalSavedTokens)/float64(totalBaseline))*1000) / 10
@@ -252,7 +275,7 @@ func (s *Store) SetParetoPoints(points []ParetoPoint) {
 	})
 }
 
-// GetParetoPoints returns recorded benchmark Pareto points, or points derived from live sessions.
+// GetParetoPoints returns recorded benchmark Pareto points, or nil if none recorded.
 func (s *Store) GetParetoPoints() []ParetoPoint {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

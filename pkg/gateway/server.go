@@ -32,13 +32,21 @@ func WriteSSEDone(w http.ResponseWriter, flusher http.Flusher) {
 }
 
 // WriteThinkscaleHeaders attaches diagnostic routing and savings headers to HTTP responses.
-func WriteThinkscaleHeaders(w http.ResponseWriter, sessionID string, hardness float64, budget int, strategy string, routingMs float64, savedTokens int) {
+func WriteThinkscaleHeaders(w http.ResponseWriter, sessionID string, hardness float64, budget int, strategy string, routingMs float64, savedTokens int, targetModel string, cacheHit bool) {
 	w.Header().Set("X-Thinkscale-Session-ID", sessionID)
 	w.Header().Set("X-Thinkscale-Hardness", fmt.Sprintf("%.3f", hardness))
 	w.Header().Set("X-Thinkscale-Budget", strconv.Itoa(budget))
 	w.Header().Set("X-Thinkscale-Strategy", strategy)
 	w.Header().Set("X-Thinkscale-Routing-Ms", fmt.Sprintf("%.3f", routingMs))
 	w.Header().Set("X-Thinkscale-Saved-Tokens", strconv.Itoa(savedTokens))
+	if targetModel != "" {
+		w.Header().Set("X-Thinkscale-Target-Model", targetModel)
+	}
+	if cacheHit {
+		w.Header().Set("X-Thinkscale-Cache", "HIT")
+	} else {
+		w.Header().Set("X-Thinkscale-Cache", "MISS")
+	}
 }
 
 // FormatUnixChunk creates a minimal OpenAI StreamChunk with current timestamp.

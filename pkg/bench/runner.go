@@ -122,6 +122,7 @@ func Run(
 		Items:        make([]ItemResult, 0, len(items)),
 		GeneratedAt:  time.Now().UTC(),
 	}
+	ctx = rollout.WithBypassCache(ctx)
 
 	var baseCorrect, tsCorrect int
 	var baseToksTotal, tsToksTotal int

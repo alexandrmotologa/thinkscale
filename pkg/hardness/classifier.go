@@ -3,24 +3,26 @@ package hardness
 import (
 	"context"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/alexandrmotologa/thinkscale/pkg/config"
 	"github.com/alexandrmotologa/thinkscale/pkg/gateway"
 )
 
-// Assessment describes the complexity classification and allocated compute budget for a prompt.
+// Assessment describes the complexity classification, target model, and allocated compute budget.
 type Assessment struct {
 	Hardness        float64         `json:"hardness"`
 	Budget          int             `json:"budget"`
 	Strategy        config.Strategy `json:"strategy"`
+	TargetModel     string          `json:"target_model,omitempty"`
 	ReasoningEffort string          `json:"reasoning_effort"`
 	Rollouts        int             `json:"rollouts"`
 	LatencyMs       float64         `json:"latency_ms"`
 	Features        Features        `json:"features"`
 }
 
-// Classifier evaluates query complexity and computes adaptive reasoning budgets.
+// Classifier evaluates query complexity (single-turn and multi-turn) and computes adaptive budgets.
 type Classifier struct {
 	client *gateway.Client
 }
@@ -30,11 +32,24 @@ func NewClassifier(client *gateway.Client) *Classifier {
 	return &Classifier{client: client}
 }
 
-// Assess evaluates prompt complexity and returns a full Assessment.
+// Assess evaluates prompt complexity across the latest prompt and prior conversation turns.
 func (c *Classifier) Assess(ctx context.Context, policy config.Policy, incomingAuth, model string, messages []gateway.Message, prompt string) Assessment {
 	start := time.Now()
 	feat := ExtractFeatures(prompt)
 	staticScore := scoreFeatures(feat)
+
+	// Multi-turn context awareness: short follow-up prompts inside an ongoing technical or
+	// mathematical conversation inherit context hardness from prior user turns.
+	if len(messages) > 1 {
+		ctxBoost := computeContextBoost(messages, prompt, feat.WordCount)
+		if ctxBoost > 0 {
+			feat.ContextBoost = round3(ctxBoost)
+			blended := clamp01(0.65*staticScore + 0.55*ctxBoost)
+			if blended > staticScore {
+				staticScore = blended
+			}
+		}
+	}
 
 	finalScore := staticScore
 	if policy.EnableLogprobProbe && c != nil && c.client != nil && staticScore >= 0.30 && staticScore <= 0.65 && len(messages) > 0 {
@@ -48,16 +63,55 @@ func (c *Classifier) Assess(ctx context.Context, policy config.Policy, incomingA
 	budget := AllocateBudget(policy, finalScore)
 	strategy, effort, rollouts := routeDecision(policy, finalScore)
 
+	targetModel := model
+	if strategy == config.StrategyDirect && strings.TrimSpace(policy.FastModel) != "" {
+		targetModel = strings.TrimSpace(policy.FastModel)
+	}
+
 	elapsedMs := float64(time.Since(start).Microseconds()) / 1000.0
 	return Assessment{
 		Hardness:        round3(finalScore),
 		Budget:          budget,
 		Strategy:        strategy,
+		TargetModel:     targetModel,
 		ReasoningEffort: effort,
 		Rollouts:        rollouts,
 		LatencyMs:       round3(elapsedMs),
 		Features:        feat,
 	}
+}
+
+func computeContextBoost(messages []gateway.Message, currentPrompt string, curWords int) float64 {
+	if curWords > 22 {
+		// Longer standalone prompts carry their own structural signals.
+		return 0
+	}
+	weights := []float64{0.90, 0.55, 0.30}
+	used := 0
+	maxPrior := 0.0
+	skippedLast := false
+
+	for i := len(messages) - 1; i >= 0 && used < len(weights); i-- {
+		m := messages[i]
+		if m.Role != "user" {
+			continue
+		}
+		txt := strings.TrimSpace(m.TextContent())
+		if !skippedLast && txt == strings.TrimSpace(currentPrompt) {
+			skippedLast = true
+			continue
+		}
+		if txt == "" {
+			continue
+		}
+		f := ExtractFeatures(txt)
+		sc := scoreFeatures(f) * weights[used]
+		if sc > maxPrior {
+			maxPrior = sc
+		}
+		used++
+	}
+	return maxPrior
 }
 
 // scoreFeatures implements the calibrated logistic hardness model:
@@ -98,7 +152,6 @@ func routeDecision(policy config.Policy, hardness float64) (config.Strategy, str
 		effort = "medium"
 	}
 
-	// Honor explicit strategy overrides when operator forces a mode.
 	switch policy.Strategy {
 	case config.StrategyDirect:
 		return config.StrategyDirect, effort, 1
@@ -116,7 +169,6 @@ func routeDecision(policy config.Policy, hardness float64) (config.Strategy, str
 		}
 		return config.StrategyMCTS, effort, policy.Rollouts
 	default:
-		// StrategyAuto selects tier dynamically from calibrated thresholds.
 		if hardness < policy.TrivialThreshold {
 			return config.StrategyDirect, "low", 1
 		}

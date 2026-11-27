@@ -22,6 +22,7 @@ type Features struct {
 	SymbolicScore    float64 `json:"symbolic_score"`
 	StructuralScore  float64 `json:"structural_score"`
 	TrivialPrior     float64 `json:"trivial_prior"`
+	ContextBoost     float64 `json:"context_boost"`
 	ProbeEntropy     float64 `json:"probe_entropy"`
 	ProbeUsed        bool    `json:"probe_used"`
 }

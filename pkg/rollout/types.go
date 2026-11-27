@@ -48,9 +48,10 @@ type BranchTrace struct {
 	Status          BranchStatus `json:"status"`
 	StatusReason    string       `json:"status_reason,omitempty"`
 	Steps           []StepNode   `json:"steps"`
-	ThinkingText    string       `json:"thinking_text,omitempty"`
-	AnswerText      string       `json:"answer_text,omitempty"`
-	CandidateAnswer string       `json:"candidate_answer,omitempty"`
+	ThinkingText    string             `json:"thinking_text,omitempty"`
+	AnswerText      string             `json:"answer_text,omitempty"`
+	ToolCalls       []gateway.ToolCall `json:"tool_calls,omitempty"`
+	CandidateAnswer string             `json:"candidate_answer,omitempty"`
 	PromptTokens    int          `json:"prompt_tokens"`
 	ReasoningTokens int          `json:"reasoning_tokens"`
 	AnswerTokens    int          `json:"answer_tokens"`
@@ -65,12 +66,14 @@ type BranchTrace struct {
 type SessionTrace struct {
 	ID               string          `json:"id"`
 	Model            string          `json:"model"`
+	TargetModel      string          `json:"target_model,omitempty"`
 	Prompt           string          `json:"prompt"`
 	Hardness         float64         `json:"hardness"`
 	Budget           int             `json:"budget"`
 	BaselineBudget   int             `json:"baseline_budget"`
 	Strategy         config.Strategy `json:"strategy"`
 	ReasoningEffort  string          `json:"reasoning_effort"`
+	CacheHit         bool            `json:"cache_hit,omitempty"`
 	RoutingMs        float64         `json:"routing_ms"`
 	TotalMs          float64         `json:"total_ms"`
 	Status           string          `json:"status"`
@@ -121,6 +124,10 @@ func (b *BranchTrace) Clone() *BranchTrace {
 	if len(b.Steps) > 0 {
 		cp.Steps = make([]StepNode, len(b.Steps))
 		copy(cp.Steps, b.Steps)
+	}
+	if len(b.ToolCalls) > 0 {
+		cp.ToolCalls = make([]gateway.ToolCall, len(b.ToolCalls))
+		copy(cp.ToolCalls, b.ToolCalls)
 	}
 	return &cp
 }

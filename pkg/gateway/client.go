@@ -140,6 +140,16 @@ func (c *Client) decodeNonStreamFallback(r io.Reader, emit func(StreamEvent) err
 				return err
 			}
 		}
+		if len(ch.Message.ToolCalls) > 0 {
+			if err := emit(StreamEvent{
+				Phase:     PhaseAnswer,
+				ToolCalls: ch.Message.ToolCalls,
+				Model:     parsed.Model,
+				ID:        parsed.ID,
+			}); err != nil {
+				return err
+			}
+		}
 		if err := emit(StreamEvent{
 			Phase:        PhaseUnknown,
 			FinishReason: ch.FinishReason,

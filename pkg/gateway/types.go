@@ -2,11 +2,28 @@ package gateway
 
 import "encoding/json"
 
-// Message represents a single OpenAI chat message.
+// ToolCall models an OpenAI function/tool invocation inside assistant messages or deltas.
+type ToolCall struct {
+	Index    *int            `json:"index,omitempty"`
+	ID       string          `json:"id,omitempty"`
+	Type     string          `json:"type,omitempty"`
+	Function *ToolCallFunc   `json:"function,omitempty"`
+}
+
+// ToolCallFunc holds tool function name and JSON arguments string.
+type ToolCallFunc struct {
+	Name      string `json:"name,omitempty"`
+	Arguments string `json:"arguments,omitempty"`
+}
+
+// Message represents a single OpenAI chat message including tool call metadata.
 type Message struct {
-	Role             string `json:"role"`
-	Content          any    `json:"content"`
-	ReasoningContent string `json:"reasoning_content,omitempty"`
+	Role             string     `json:"role"`
+	Content          any        `json:"content"`
+	ReasoningContent string     `json:"reasoning_content,omitempty"`
+	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string     `json:"tool_call_id,omitempty"`
+	Name             string     `json:"name,omitempty"`
 }
 
 // TextContent extracts plain text from Content (either string or multimodal content parts).
@@ -38,21 +55,24 @@ func (m Message) TextContent() string {
 
 // ChatCompletionRequest models an OpenAI/vLLM/DeepSeek compatible chat completion payload.
 type ChatCompletionRequest struct {
-	Model               string         `json:"model"`
-	Messages            []Message      `json:"messages"`
-	Stream              bool           `json:"stream,omitempty"`
-	StreamOptions       *StreamOptions `json:"stream_options,omitempty"`
-	Temperature         *float64       `json:"temperature,omitempty"`
-	TopP                *float64       `json:"top_p,omitempty"`
-	MaxTokens           *int           `json:"max_tokens,omitempty"`
-	MaxCompletionTokens *int           `json:"max_completion_tokens,omitempty"`
-	ReasoningEffort     string         `json:"reasoning_effort,omitempty"`
-	Stop                any            `json:"stop,omitempty"`
-	Logprobs            bool           `json:"logprobs,omitempty"`
-	TopLogprobs         int            `json:"top_logprobs,omitempty"`
-	User                string         `json:"user,omitempty"`
-	// Extra preserves unknown vendor fields on pass-through if needed.
-	Extra map[string]json.RawMessage `json:"-"`
+	Model               string                     `json:"model"`
+	Messages            []Message                  `json:"messages"`
+	Stream              bool                       `json:"stream,omitempty"`
+	StreamOptions       *StreamOptions             `json:"stream_options,omitempty"`
+	Temperature         *float64                   `json:"temperature,omitempty"`
+	TopP                *float64                   `json:"top_p,omitempty"`
+	MaxTokens           *int                       `json:"max_tokens,omitempty"`
+	MaxCompletionTokens *int                       `json:"max_completion_tokens,omitempty"`
+	ReasoningEffort     string                     `json:"reasoning_effort,omitempty"`
+	Stop                any                        `json:"stop,omitempty"`
+	Tools               []json.RawMessage          `json:"tools,omitempty"`
+	ToolChoice          any                        `json:"tool_choice,omitempty"`
+	ParallelToolCalls   *bool                      `json:"parallel_tool_calls,omitempty"`
+	ResponseFormat      json.RawMessage            `json:"response_format,omitempty"`
+	Logprobs            bool                       `json:"logprobs,omitempty"`
+	TopLogprobs         int                        `json:"top_logprobs,omitempty"`
+	User                string                     `json:"user,omitempty"`
+	Extra               map[string]json.RawMessage `json:"-"`
 }
 
 // StreamOptions configures upstream streaming usage reporting.
@@ -93,10 +113,11 @@ type ChoiceLogprobs struct {
 
 // Delta represents a streaming token delta from an upstream SSE chunk.
 type Delta struct {
-	Role             string `json:"role,omitempty"`
-	Content          string `json:"content,omitempty"`
-	ReasoningContent string `json:"reasoning_content,omitempty"`
-	Reasoning        string `json:"reasoning,omitempty"`
+	Role             string     `json:"role,omitempty"`
+	Content          string     `json:"content,omitempty"`
+	ReasoningContent string     `json:"reasoning_content,omitempty"`
+	Reasoning        string     `json:"reasoning,omitempty"`
+	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
 }
 
 // StreamChoice represents a single choice in a streaming SSE chunk.
@@ -160,4 +181,18 @@ func LastUserPrompt(req *ChatCompletionRequest) string {
 		return req.Messages[len(req.Messages)-1].TextContent()
 	}
 	return ""
+}
+
+// ExpectsJSON returns true if response_format requests json_object or json_schema.
+func (r ChatCompletionRequest) ExpectsJSON() bool {
+	if len(r.ResponseFormat) == 0 {
+		return false
+	}
+	var rf struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(r.ResponseFormat, &rf); err != nil {
+		return false
+	}
+	return rf.Type == "json_object" || rf.Type == "json_schema"
 }

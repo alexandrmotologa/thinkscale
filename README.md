@@ -15,16 +15,16 @@ Reasoning models such as DeepSeek-R1, OpenAI o1/o3-mini, and QwQ-32B emit intern
 
 ## Core capabilities
 
-- **Sub-2ms Query Hardness Estimator**: Scores each incoming prompt $\mathcal{H}(Q) \in [0, 1]$ using zero-regex syntactic constraint scanning, symbolic math/code depth, structural complexity, and an optional 1-token `logprobs` entropy probe.
-- **Power-Law Budget Allocator**: Maps hardness to reasoning budget $B_{\text{reason}}(Q) = B_{\text{min}} + (B_{\text{max}} - B_{\text{min}}) \cdot \mathcal{H}(Q)^{\gamma}$ and injects `max_completion_tokens`, `max_tokens`, and `reasoning_effort` per request.
+- **Sub-2ms Query Hardness Estimator**: Scores each incoming prompt $\mathcal{H}(Q) \in [0, 1]$ using zero-regex syntactic constraint scanning, symbolic math/code depth, multi-turn conversation context weighting, and an optional 1-token `logprobs` entropy probe.
+- **Cross-Model Tiered Routing & Budget Allocator**: Maps hardness to reasoning budget $B_{\text{reason}}(Q) = B_{\text{min}} + (B_{\text{max}} - B_{\text{min}}) \cdot \mathcal{H}(Q)^{\gamma}$ and routes trivial queries to an optional `--fast-model` while reserving reasoning models for complex prompts.
 - **Adaptive Routing Tiers**:
-  - `direct` ($\mathcal{H} < 0.35$): Fast single-path pass-through with minimal reasoning budget.
+  - `direct` ($\mathcal{H} < 0.35$): Fast single-path pass-through with minimal reasoning budget (and optional fast-model routing).
   - `adaptive` ($0.35 \le \mathcal{H} < 0.70$): Monitored reasoning stream with active runaway budget enforcement and PRM step scoring.
-  - `mcts` / `best_of_n` ($\mathcal{H} \ge 0.70$): Parallel exploratory rollouts with live dead-branch pruning and MCTS-lite prefix forking.
-- **Pure Go Step-Level PRM Verifier**: Parses reasoning steps in real time (`Step N:`, `Therefore,`, paragraph breaks), verifies inline arithmetic equations via a recursive-descent math evaluator, detects repetition loops and contradictions, and optionally queries an external HTTP PRM scorer.
-- **Early-Exit Invariant Consensus**: Extracts canonical candidate answers (`\boxed{...}`, `Answer: ...`, final numeric/symbolic results) across parallel branches and cancels redundant streams once quorum ($\alpha_{\text{consensus}} \ge 0.60$) is reached.
-- **Active Budget-Cap Synthesis**: When an upstream stream exceeds its allocated reasoning budget inside `<think>`, `thinkscale` halts generation and triggers a fast continuation with `</think>` closed to emit a complete final answer.
-- **Embedded Web Cockpit (port 8181)**: Real-time Tree-of-Thoughts SVG graph, step-by-step PRM inspection, manual live branch pruning, token/cost FinOps telemetry, empirical Pareto frontier chart, runtime policy tuner, and live query playground.
+  - `mcts` / `best_of_n` ($\mathcal{H} \ge 0.70$): Parallel exploratory rollouts with live dead-branch pruning, UCB1 MCTS prefix forking (`assistant` prefill or OpenAI-strict `prompt` continuation), and progressive SSE keep-alive.
+- **Pure Go Step-Level PRM Verifier**: Parses reasoning steps in real time, verifies inline arithmetic equations, modular congruences (`modPow`), cross-step variable substitutions, and embedded JSON/Go syntax, detects repetition loops and contradictions, and optionally queries an external HTTP PRM scorer.
+- **Early-Exit Invariant Consensus & Deterministic Cache**: Extracts canonical candidate answers across parallel branches, cancels redundant streams at quorum ($\alpha_{\text{consensus}} \ge 0.60$), and caches deterministic completions in a bounded LRU+TTL store.
+- **OpenAI Tools, Structured Outputs & DPO Export**: Preserves `tools`, `tool_choice`, `tool_calls`, and `response_format` (`json_object` / `json_schema`), supports per-request `X-Thinkscale-*` header overrides, and exports `(chosen, rejected)` DPO/PRM preference pairs via `GET /api/export/dpo` or `thinkscale export-dpo`.
+- **Embedded Web Cockpit (port 8181)**: Real-time Tree-of-Thoughts SVG graph with zoom/pan, session search/filters, side-by-side winner vs. pruned branch diff view, manual live branch pruning, empirical Pareto frontier chart, runtime policy tuner, and live query playground.
 
 ## Quick start
 
@@ -77,6 +77,20 @@ Send standard OpenAI-compatible requests to `http://localhost:8181/v1/chat/compl
 ```bash
 ./thinkscale probe "What is the capital of Japan?"
 ./thinkscale probe "Prove that for every prime p > 3, p^2 - 1 is divisible by 24. Show all algebraic steps modulo 24."
+```
+
+### Start with a YAML config file
+
+See [thinkscale.example.yaml](thinkscale.example.yaml) for declarative policy, `fast_model`, caching, and per-model FinOps pricing:
+
+```bash
+./thinkscale start --config ./thinkscale.example.yaml
+```
+
+### Export DPO / PRM training pairs
+
+```bash
+./thinkscale export-dpo --trace-file ./thinkscale_traces.jsonl --output ./reports/thinkscale_dpo_pairs.jsonl
 ```
 
 ### Run a benchmark

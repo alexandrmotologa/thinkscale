@@ -31,6 +31,9 @@
         </span>
         <span id="upstream-pill" class="meta-pill">Upstream: checking...</span>
         <span id="memory-pill" class="meta-pill tabular">RAM: 0.0 MB</span>
+        <a id="btn-export-dpo" href="/api/export/dpo" download="thinkscale_dpo_pairs.jsonl" class="btn btn-secondary">
+          <span>Export DPO</span>
+        </a>
         <button id="btn-run-benchmark" type="button" class="btn btn-secondary">
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <path d="M4 15V9m4 6V5m4 10v-4m4 4V7"></path>
@@ -59,7 +62,7 @@
       <div class="kpi-item">
         <span class="kpi-label">Branches Pruned</span>
         <strong id="kpi-pruned" class="kpi-value tabular accent-amber">0</strong>
-        <span id="kpi-consensus" class="kpi-sub tabular">0 consensus early exits</span>
+        <span id="kpi-consensus" class="kpi-sub tabular">0 consensus exits | 0 cache hits</span>
       </div>
       <div class="kpi-item">
         <span class="kpi-label">Routing Overhead</span>
@@ -84,6 +87,16 @@
               <h2>Sessions</h2>
               <button id="btn-refresh-sessions" type="button" class="btn btn-ghost btn-sm">Refresh</button>
             </div>
+            <div class="session-controls">
+              <input id="session-search" type="search" class="search-input" placeholder="Search prompts or models...">
+              <div class="filter-pills" role="group" aria-label="Session Filters">
+                <button type="button" class="filter-pill active" data-filter="all">All</button>
+                <button type="button" class="filter-pill" data-filter="mcts">MCTS</button>
+                <button type="button" class="filter-pill" data-filter="pruned">Pruned</button>
+                <button type="button" class="filter-pill" data-filter="consensus">Consensus</button>
+                <button type="button" class="filter-pill" data-filter="cached">Cached</button>
+              </div>
+            </div>
             <div id="session-list" class="session-list"></div>
           </aside>
 
@@ -93,15 +106,25 @@
                 <h2 id="active-session-title">Reasoning Tree</h2>
                 <span id="active-session-badges" class="inline-badges"></span>
               </div>
-              <div class="legend" aria-label="Node Status Legend">
-                <span class="legend-item"><span class="swatch swatch-winner"></span>Winner</span>
-                <span class="legend-item"><span class="swatch swatch-ok"></span>Verified</span>
-                <span class="legend-item"><span class="swatch swatch-pruned"></span>Pruned</span>
-                <span class="legend-item"><span class="swatch swatch-consensus"></span>Halted</span>
+              <div class="canvas-actions">
+                <div class="zoom-controls" aria-label="Tree Zoom Controls">
+                  <button id="btn-zoom-out" type="button" class="btn btn-ghost btn-sm">-</button>
+                  <button id="btn-zoom-reset" type="button" class="btn btn-ghost btn-sm tabular">100%</button>
+                  <button id="btn-zoom-in" type="button" class="btn btn-ghost btn-sm">+</button>
+                </div>
+                <button id="btn-compare-branches" type="button" class="btn btn-secondary btn-sm" disabled>Compare Branches</button>
+                <div class="legend" aria-label="Node Status Legend">
+                  <span class="legend-item"><span class="swatch swatch-winner"></span>Winner</span>
+                  <span class="legend-item"><span class="swatch swatch-ok"></span>Verified</span>
+                  <span class="legend-item"><span class="swatch swatch-pruned"></span>Pruned</span>
+                  <span class="legend-item"><span class="swatch swatch-consensus"></span>Halted</span>
+                </div>
               </div>
             </div>
             <div id="tree-canvas-wrap" class="tree-canvas-wrap">
-              <svg id="tree-svg" class="tree-svg" role="img" aria-label="Interactive Tree of Thoughts diagram"></svg>
+              <div id="tree-zoom-stage" class="tree-zoom-stage">
+                <svg id="tree-svg" class="tree-svg" role="img" aria-label="Interactive Tree of Thoughts diagram"></svg>
+              </div>
               <div id="tree-empty" class="empty-state">
                 <p class="empty-title">No reasoning sessions recorded yet</p>
                 <p class="empty-desc">Send a request to <code>/v1/chat/completions</code>, run the Live Playground, or run the evaluation benchmark to inspect step-by-step PRM trees.</p>
@@ -110,6 +133,13 @@
                   <button type="button" class="btn btn-secondary" id="btn-empty-benchmark">Run Benchmark</button>
                 </div>
               </div>
+            </div>
+            <div id="branch-diff-panel" class="branch-diff-panel" hidden>
+              <div class="pane-header">
+                <h2>Branch Diff: Winner vs. Rejected</h2>
+                <button id="btn-close-diff" type="button" class="btn btn-ghost btn-sm">Close</button>
+              </div>
+              <div id="branch-diff-body" class="branch-diff-body"></div>
             </div>
           </section>
 
@@ -203,7 +233,7 @@
                 <span>Routing Strategy</span>
                 <select id="pol-strategy" name="strategy">
                   <option value="auto">auto (Adaptive Tiers)</option>
-                  <option value="mcts">mcts (Prefix Forking)</option>
+                  <option value="mcts">mcts (UCB1 Prefix Forking)</option>
                   <option value="best_of_n">best_of_n (Parallel Consensus)</option>
                   <option value="adaptive">adaptive (Single PRM)</option>
                   <option value="direct">direct (Pass-Through)</option>
@@ -213,6 +243,30 @@
               <label class="field">
                 <span>Parallel Rollouts (N)</span>
                 <input id="pol-rollouts" name="rollouts" type="number" min="1" max="16" step="1">
+              </label>
+
+              <label class="field">
+                <span>MCTS Max Depth</span>
+                <input id="pol-max-depth" name="max_depth" type="number" min="0" max="5" step="1">
+              </label>
+
+              <label class="field">
+                <span>Fork Mode</span>
+                <select id="pol-fork-mode" name="fork_mode">
+                  <option value="auto">auto</option>
+                  <option value="assistant">assistant (prefill)</option>
+                  <option value="prompt">prompt (OpenAI strict)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span>Fast Model (H &lt; trivial)</span>
+                <input id="pol-fast-model" name="fast_model" type="text" placeholder="e.g. deepseek-chat">
+              </label>
+
+              <label class="field">
+                <span>Cache TTL (seconds)</span>
+                <input id="pol-cache-ttl" name="cache_ttl_seconds" type="number" min="0" max="86400" step="30">
               </label>
 
               <label class="field">
@@ -254,6 +308,16 @@
                 <input id="pol-logprob-probe" name="enable_logprob_probe" type="checkbox">
                 <span>1-Token Logprobs Entropy Probe</span>
               </label>
+
+              <label class="field field-check">
+                <input id="pol-cache-enabled" name="cache_enabled" type="checkbox">
+                <span>Deterministic Reasoning Cache</span>
+              </label>
+
+              <label class="field field-check">
+                <input id="pol-keep-alive" name="stream_keep_alive" type="checkbox">
+                <span>SSE Multi-Path Keep-Alive</span>
+              </label>
             </div>
             <p id="policy-status" class="status-line"></p>
           </form>
@@ -262,7 +326,7 @@
             <div class="pane-header">
               <div>
                 <h2>Hardness Estimator Probe (&lt; 2ms)</h2>
-                <p class="panel-sub">Inspect feature breakdown and token allocation before dispatching to upstream.</p>
+                <p class="panel-sub">Inspect feature breakdown, target model routing, and token allocation before dispatching to upstream.</p>
               </div>
               <button id="btn-run-probe" type="button" class="btn btn-secondary">Analyze Prompt</button>
             </div>
@@ -284,7 +348,7 @@
             <div class="pane-header">
               <div>
                 <h2>Live Proxy Execution</h2>
-                <p class="panel-sub">Executes a real request through the classifier, rollout orchestrator, PRM, and consensus gate.</p>
+                <p class="panel-sub">Executes a real request through the classifier, reasoning cache, rollout orchestrator, PRM, and consensus gate.</p>
               </div>
               <button id="btn-run-playground" type="button" class="btn btn-primary">Run Query</button>
             </div>
@@ -310,7 +374,7 @@
               <button id="btn-inspect-pg-tree" type="button" class="btn btn-secondary btn-sm" disabled>View in Tree</button>
             </div>
             <div id="pg-result" class="pg-result">
-              <p class="muted-note">Run a query to inspect winning trajectory, saved reasoning tokens, and consensus outcome.</p>
+              <p class="muted-note">Run a query to inspect winning trajectory, saved reasoning tokens, cache status, and consensus outcome.</p>
             </div>
           </div>
         </div>

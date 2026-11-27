@@ -140,6 +140,7 @@ pre,
   font-weight: 600;
   border: 1px solid transparent;
   cursor: pointer;
+  text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
   transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease;
@@ -147,6 +148,7 @@ pre,
 
 .btn:focus-visible,
 .tab-btn:focus-visible,
+.filter-pill:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
@@ -325,7 +327,7 @@ textarea:focus-visible {
 /* Tree Layout */
 .tree-layout {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr) 330px;
+  grid-template-columns: 295px minmax(0, 1fr) 335px;
   gap: 14px;
   min-height: 600px;
   flex: 1;
@@ -343,13 +345,62 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.session-controls {
+  padding: 10px 10px 6px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.search-input {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: #0d1219;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 0.82rem;
+}
+
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.filter-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.filter-pill:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.filter-pill.active {
+  background: var(--surface-alt);
+  color: var(--accent);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
 .session-list {
   padding: 8px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 620px;
+  max-height: 560px;
 }
 
 .session-row {
@@ -413,7 +464,9 @@ textarea:focus-visible {
   flex-wrap: wrap;
 }
 
-.inline-badges {
+.inline-badges,
+.canvas-actions,
+.zoom-controls {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -450,15 +503,62 @@ textarea:focus-visible {
 .tree-canvas-wrap {
   position: relative;
   flex: 1;
-  min-height: 480px;
+  min-height: 460px;
   overflow: auto;
   background: #0d1219;
+}
+
+.tree-zoom-stage {
+  transform-origin: top left;
+  display: inline-block;
+  min-width: 100%;
 }
 
 .tree-svg {
   display: block;
   min-width: 100%;
-  min-height: 480px;
+  min-height: 460px;
+}
+
+.branch-diff-panel {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.branch-diff-panel[hidden] {
+  display: none;
+}
+
+.branch-diff-body {
+  padding: 12px 14px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.diff-col {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+  background: #0d1219;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diff-step {
+  padding: 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.8rem;
+}
+
+.diff-step.failed {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(248, 113, 113, 0.08);
 }
 
 .empty-state {
@@ -620,6 +720,7 @@ textarea:focus-visible {
 }
 
 .field input[type="number"],
+.field input[type="text"],
 .field select,
 .field textarea {
   width: 100%;
@@ -667,10 +768,9 @@ textarea:focus-visible {
 
 /* Responsive breakpoints (390px mobile + tablet) */
 @media (max-width: 1120px) {
-  .tree-layout {
-    grid-template-columns: 1fr;
-  }
-  .split-grid {
+  .tree-layout,
+  .split-grid,
+  .branch-diff-body {
     grid-template-columns: 1fr;
   }
   .kpi-strip {

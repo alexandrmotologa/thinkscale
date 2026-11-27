@@ -33,6 +33,7 @@ func (p TokenPhase) String() string {
 type StreamEvent struct {
 	Phase        TokenPhase
 	Text         string
+	ToolCalls    []ToolCall
 	FinishReason string
 	Usage        *Usage
 	Model        string
@@ -219,6 +220,17 @@ func ReadSSEStream(r io.Reader, emit func(StreamEvent) error) error {
 					if err := emit(evs[idx]); err != nil {
 						return false, err
 					}
+				}
+			}
+			if len(ch.Delta.ToolCalls) > 0 {
+				if err := emit(StreamEvent{
+					Phase:     PhaseAnswer,
+					ToolCalls: ch.Delta.ToolCalls,
+					Model:     chunk.Model,
+					ID:        chunk.ID,
+					RawChunk:  &chunk,
+				}); err != nil {
+					return false, err
 				}
 			}
 			if ch.FinishReason != nil && *ch.FinishReason != "" {

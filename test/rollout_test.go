@@ -1,6 +1,7 @@
 package test
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -117,5 +118,81 @@ func TestConsensusNormalizationAndQuorum(t *testing.T) {
 	reached, canon, ratio := gate.Record("b2", "Answer: 49.0")
 	if !reached || canon != "49" || ratio < 0.66 {
 		t.Fatalf("expected 2/3 consensus on 49, got reached=%v canon=%q ratio=%.2f", reached, canon, ratio)
+	}
+}
+
+func TestPRMModularSymbolicAndSyntaxChecks(t *testing.T) {
+	scorer := rollout.NewPRMScorer("")
+	ctx := context.Background()
+
+	// Modular exponentiation with large exponent
+	modGood := scorer.ScoreStep(ctx, "Find 7^2026 mod 100", nil, "Step 1: Compute 7^2026 mod 100 = 49.")
+	if modGood.MathChecked != 1 || modGood.MathFailed != 0 || modGood.Score < 0.85 {
+		t.Fatalf("expected modular pass, got %+v", modGood)
+	}
+	modBad := scorer.ScoreStep(ctx, "Find 7^2026 mod 100", nil, "Step 1: Compute 7^2026 ≡ 48 (mod 100).")
+	if modBad.MathChecked != 1 || modBad.MathFailed != 1 || modBad.Score >= 0.25 {
+		t.Fatalf("expected modular failure, got %+v", modBad)
+	}
+
+	// Cross-step symbolic substitution
+	prev := []rollout.StepNode{{Index: 1, Content: "Step 1: We determine x = 10."}}
+	symGood := scorer.ScoreStep(ctx, "Verify", prev, "Step 2: Check 3x + 14 = 44.")
+	if symGood.MathChecked != 1 || symGood.MathFailed != 0 {
+		t.Fatalf("expected cross-step symbolic check to pass, got %+v", symGood)
+	}
+	symBad := scorer.ScoreStep(ctx, "Verify", prev, "Step 2: Check 3x + 14 = 40.")
+	if symBad.MathChecked != 1 || symBad.MathFailed != 1 || symBad.Score >= 0.25 {
+		t.Fatalf("expected cross-step symbolic mismatch to fail, got %+v", symBad)
+	}
+
+	// Embedded JSON and Go syntax checks
+	badJSON := scorer.ScoreStep(ctx, "Return JSON", nil, "```json\n{\"status\": broken}\n```")
+	if badJSON.Score > 0.25 {
+		t.Fatalf("expected invalid JSON block penalty <= 0.25, got %.3f", badJSON.Score)
+	}
+	badGo := scorer.ScoreStep(ctx, "Write Go", nil, "```go\npackage main\nfunc main( { }\n```")
+	if badGo.Score > 0.25 {
+		t.Fatalf("expected invalid Go syntax penalty <= 0.25, got %.3f", badGo.Score)
+	}
+}
+
+func TestDPOExtraction(t *testing.T) {
+	sessions := []*rollout.SessionTrace{
+		{
+			ID:             "s1",
+			Model:          "r1",
+			Prompt:         "Find 7^2026 mod 100",
+			Hardness:       0.85,
+			WinnerBranchID: "b1",
+			Branches: []*rollout.BranchTrace{
+				{
+					ID:              "b1",
+					Status:          rollout.BranchWinner,
+					ThinkingText:    "7^4 = 2401 mod 100 = 1, so 7^2 = 49.",
+					AnswerText:      `\boxed{49}`,
+					CandidateAnswer: "49",
+					CumulativeScore: 0.94,
+				},
+				{
+					ID:              "b2",
+					Status:          rollout.BranchPrunedPRM,
+					StatusReason:    "arithmetic mismatch",
+					ThinkingText:    "7^2 = 48.",
+					CumulativeScore: 0.14,
+					Steps: []rollout.StepNode{
+						{Index: 1, Content: "7^2 = 48.", PrunedAtStep: true},
+					},
+				},
+			},
+		},
+	}
+	var buf bytes.Buffer
+	n, err := rollout.WriteDPOJSONL(&buf, sessions)
+	if err != nil || n != 1 {
+		t.Fatalf("expected 1 DPO pair written, got n=%d err=%v", n, err)
+	}
+	if !strings.Contains(buf.String(), `"failed_step_index":1`) {
+		t.Fatalf("expected failed_step_index=1 in DPO JSONL: %s", buf.String())
 	}
 }

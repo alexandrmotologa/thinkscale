@@ -89,7 +89,59 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		maxBudget = *req.MaxTokens
 	}
 
-	steps, answer := synthesizeTrajectory(prompt, prefill, req.ReasoningEffort, temp, maxBudget, seq)
+	steps, answer := synthesizeTrajectory(prompt, prefill, req.ReasoningEffort, req.Model, req.ExpectsJSON(), len(req.Tools) > 0, temp, maxBudget, seq)
+
+	if len(req.Tools) > 0 && strings.Contains(strings.ToLower(prompt), "weather") {
+		idx0 := 0
+		tc := []gateway.ToolCall{
+			{
+				Index: &idx0,
+				ID:    fmt.Sprintf("call_sim_%d", seq),
+				Type:  "function",
+				Function: &gateway.ToolCallFunc{
+					Name:      "get_weather",
+					Arguments: `{"location":"Paris"}`,
+				},
+			},
+		}
+		if !req.Stream {
+			resp := gateway.ChatCompletionResponse{
+				ID:      fmt.Sprintf("sim-%d", seq),
+				Object:  "chat.completion",
+				Created: time.Now().Unix(),
+				Model:   req.Model,
+				Choices: []gateway.ResponseChoice{
+					{
+						Index:        0,
+						Message:      gateway.Message{Role: "assistant", ToolCalls: tc},
+						FinishReason: "tool_calls",
+					},
+				},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		chunk := gateway.StreamChunk{
+			ID:      fmt.Sprintf("sim-%d", seq),
+			Object:  "chat.completion.chunk",
+			Created: time.Now().Unix(),
+			Model:   req.Model,
+			Choices: []gateway.StreamChoice{{Index: 0, Delta: gateway.Delta{Role: "assistant", ToolCalls: tc}}},
+		}
+		b, _ := json.Marshal(chunk)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		stop := "tool_calls"
+		chunk2 := gateway.FormatUnixChunk(fmt.Sprintf("sim-%d", seq), req.Model, gateway.Delta{}, &stop, nil)
+		b2, _ := json.Marshal(chunk2)
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b2)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return
+	}
 
 	if !req.Stream {
 		thinkJoined := strings.Join(steps, "\n\n")
@@ -241,8 +293,17 @@ func (s *Server) handleProbe(w http.ResponseWriter, req gateway.ChatCompletionRe
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-func synthesizeTrajectory(prompt, prefill, effort string, temp float64, maxBudget int, seq uint64) ([]string, string) {
+func synthesizeTrajectory(prompt, prefill, effort, model string, expectsJSON, hasTools bool, temp float64, maxBudget int, seq uint64) ([]string, string) {
 	lower := strings.ToLower(prompt)
+	_ = hasTools
+	if expectsJSON {
+		return []string{"Format output strictly as valid JSON matching schema."}, `{"status":"ok","value":42}`
+	}
+	if strings.Contains(strings.ToLower(model), "fast") || strings.Contains(strings.ToLower(model), "chat") {
+		if strings.Contains(lower, "capital of france") {
+			return nil, "Paris"
+		}
+	}
 	// Handle continuation synthesis after budget cap.
 	if strings.Contains(prefill, "</think>\nFinal Answer:") {
 		if strings.Contains(lower, "france") {

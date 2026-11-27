@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alexandrmotologa/thinkscale/pkg/bench"
+	"github.com/alexandrmotologa/thinkscale/pkg/cache"
 	"github.com/alexandrmotologa/thinkscale/pkg/cockpit"
 	"github.com/alexandrmotologa/thinkscale/pkg/config"
 	"github.com/alexandrmotologa/thinkscale/pkg/gateway"
@@ -25,6 +27,7 @@ func setupE2EProxy(t *testing.T) (*httptest.Server, *httptest.Server, *metrics.S
 	t.Cleanup(upstream.Close)
 
 	pol := config.DefaultPolicy()
+	pol.FastModel = "thinkscale-fast-chat"
 	polStore, err := config.NewPolicyStore(pol)
 	if err != nil {
 		t.Fatal(err)
@@ -33,6 +36,9 @@ func setupE2EProxy(t *testing.T) (*httptest.Server, *httptest.Server, *metrics.S
 	clf := hardness.NewClassifier(client)
 	store := metrics.NewStore("")
 	orch := rollout.NewOrchestrator(client, rollout.NewPRMScorer(""), rollout.NewPruneRegistry(), store)
+	rc := cache.New(128, 5*time.Minute)
+	orch.SetCache(rc)
+	store.AttachCache(rc)
 
 	srv, err := cockpit.NewServer(polStore, client, clf, orch, store, cockpit.Options{
 		EnableCockpit: true,
@@ -196,5 +202,96 @@ func TestE2ECockpitAPIsAndBenchmarkSavings(t *testing.T) {
 	mResp.Body.Close()
 	if !strings.Contains(string(mBytes), "thinkscale_requests_total") {
 		t.Fatalf("expected Prometheus metrics output, got %q", string(mBytes))
+	}
+
+	// Verify /api/export/dpo exports preference pairs from pruned benchmark runs
+	dpoResp, err := http.Get(proxy.URL + "/api/export/dpo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dpoBytes, _ := io.ReadAll(dpoResp.Body)
+	dpoResp.Body.Close()
+	if dpoResp.StatusCode != 200 || len(strings.TrimSpace(string(dpoBytes))) == 0 {
+		t.Fatalf("expected non-empty DPO export, status=%d body=%q", dpoResp.StatusCode, string(dpoBytes))
+	}
+}
+
+func TestE2ECacheHeadersToolsAndStructuredOutput(t *testing.T) {
+	proxy, _, _ := setupE2EProxy(t)
+	_ = bench.Item{}
+
+	// 1. First request misses cache and routes to fast_model
+	body1, _ := json.Marshal(gateway.ChatCompletionRequest{
+		Model:    "thinkscale-sim-r1",
+		Messages: []gateway.Message{{Role: "user", Content: "What is the capital of France?"}},
+	})
+	resp1, err := http.Post(proxy.URL+"/v1/chat/completions", "application/json", bytes.NewReader(body1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp1.Body.Close()
+	if resp1.Header.Get("X-Thinkscale-Cache") != "MISS" {
+		t.Fatalf("expected MISS on first request, got %q", resp1.Header.Get("X-Thinkscale-Cache"))
+	}
+	if resp1.Header.Get("X-Thinkscale-Target-Model") != "thinkscale-fast-chat" {
+		t.Fatalf("expected fast_model header, got %q", resp1.Header.Get("X-Thinkscale-Target-Model"))
+	}
+
+	// 2. Identical second request hits deterministic reasoning cache
+	resp2, err := http.Post(proxy.URL+"/v1/chat/completions", "application/json", bytes.NewReader(body1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if resp2.Header.Get("X-Thinkscale-Cache") != "HIT" {
+		t.Fatalf("expected HIT on repeated request, got %q", resp2.Header.Get("X-Thinkscale-Cache"))
+	}
+
+	// 3. Per-request override headers (X-Thinkscale-No-Cache + X-Thinkscale-Strategy)
+	req3, _ := http.NewRequest(http.MethodPost, proxy.URL+"/v1/chat/completions", bytes.NewReader(body1))
+	req3.Header.Set("Content-Type", "application/json")
+	req3.Header.Set("X-Thinkscale-No-Cache", "true")
+	req3.Header.Set("X-Thinkscale-Strategy", "adaptive")
+	resp3, err := http.DefaultClient.Do(req3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp3.Body.Close()
+	if resp3.Header.Get("X-Thinkscale-Cache") != "MISS" || resp3.Header.Get("X-Thinkscale-Strategy") != "adaptive" {
+		t.Fatalf("expected header overrides MISS + adaptive, got cache=%q strat=%q",
+			resp3.Header.Get("X-Thinkscale-Cache"), resp3.Header.Get("X-Thinkscale-Strategy"))
+	}
+
+	// 4. OpenAI tool_calls & response_format pass-through
+	toolReq, _ := json.Marshal(gateway.ChatCompletionRequest{
+		Model:    "thinkscale-sim-r1",
+		Messages: []gateway.Message{{Role: "user", Content: "Check the weather in Paris"}},
+		Tools:    []json.RawMessage{json.RawMessage(`{"type":"function","function":{"name":"get_weather"}}`)},
+	})
+	tResp, err := http.Post(proxy.URL+"/v1/chat/completions", "application/json", bytes.NewReader(toolReq))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tcOut gateway.ChatCompletionResponse
+	_ = json.NewDecoder(tResp.Body).Decode(&tcOut)
+	tResp.Body.Close()
+	if len(tcOut.Choices) == 0 || len(tcOut.Choices[0].Message.ToolCalls) == 0 || tcOut.Choices[0].Message.ToolCalls[0].Function.Name != "get_weather" {
+		t.Fatalf("expected tool_calls get_weather passthrough, got %+v", tcOut)
+	}
+
+	jsonReq, _ := json.Marshal(gateway.ChatCompletionRequest{
+		Model:          "thinkscale-sim-r1",
+		Messages:       []gateway.Message{{Role: "user", Content: "Prove step by step and emit structured JSON."}},
+		ResponseFormat: json.RawMessage(`{"type":"json_object"}`),
+	})
+	jResp, err := http.Post(proxy.URL+"/v1/chat/completions", "application/json", bytes.NewReader(jsonReq))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var jOut gateway.ChatCompletionResponse
+	_ = json.NewDecoder(jResp.Body).Decode(&jOut)
+	jResp.Body.Close()
+	if !rollout.ValidateAnswerJSON(jOut.Choices[0].Message.TextContent()) {
+		t.Fatalf("expected valid JSON response_format output, got %q", jOut.Choices[0].Message.TextContent())
 	}
 }
