@@ -785,12 +785,38 @@ textarea:focus-visible {
     padding-left: 12px;
     padding-right: 12px;
   }
+  .tab-bar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
+  }
+  .tab-btn {
+    padding: 6px 10px;
+    font-size: 0.8rem;
+  }
+  .meta-pill {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .kpi-strip {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .kpi-item {
-    border-right: none;
+    padding: 9px 12px;
+    border-right: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
+  }
+  .kpi-item:nth-child(even) {
+    border-right: none;
+  }
+  .kpi-item:last-child {
+    grid-column: span 2;
+    border-right: none;
+    border-bottom: none;
+  }
+  .kpi-value {
+    font-size: 1.1rem;
   }
   .form-grid {
     grid-template-columns: 1fr;

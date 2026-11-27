@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <clipPath id="squircle-clip">
+      <rect x="24" y="24" width="976" height="976" rx="220" />
+    </clipPath>
+
+    <linearGradient id="cyan-optic" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00f5ff"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+
+    <linearGradient id="cyan-optic-r" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#00f5ff"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+
+    <linearGradient id="amber-beak" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+
+    <filter id="subtle-shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000000" flood-opacity="0.14" />
+    </filter>
+  </defs>
+
+  <!-- Luxury White Squircle Container -->
+  <rect x="24" y="24" width="976" height="976" rx="220" fill="#ffffff" stroke="#e2e8f0" stroke-width="6" />
+
+  <g clip-path="url(#squircle-clip)">
+    <g transform="translate(512, 512)" filter="url(#subtle-shadow)">
+
+      <!-- Hexagonal Architectural Gateway Frame -->
+      <polygon points="
+        0,-410
+        355,-205
+        355,205
+        0,410
+        -355,205
+        -355,-205
+      " fill="none" stroke="#0f172a" stroke-width="40" stroke-linejoin="round" />
+
+      <polygon points="
+        0,-374
+        324,-187
+        324,187
+        0,374
+        -324,187
+        -324,-187
+      " fill="none" stroke="#0284c7" stroke-width="4.5" opacity="0.45" stroke-dasharray="16, 12" />
+
+      <!-- 100% Watertight Solid Base Silhouette (Tactical Horned Owl, 84% hex width) -->
+      <path d="
+        M 0,-255
+        L 76,-285 L 185,-325 L 175,-205 L 222,-130 L 210,-25
+        L 285,85 L 268,215 L 185,305 L 95,295 L 48,350 L 0,368
+        L -48,350 L -95,295 L -185,305 L -268,215 L -285,85
+        L -210,-25 L -222,-130 L -175,-205 L -185,-325 L -76,-285
+        Z
+      " fill="#0b0f19" />
+
+      <!-- === Crown & Brow Ridges === -->
+      <polygon points="0,-255 48,-220 0,-145 -48,-220" fill="#334155" />
+      <polygon points="0,-255 0,-145 48,-220" fill="#475569" />
+      <polygon points="0,-255 -48,-220 0,-145" fill="#1e293b" />
+
+      <!-- Right Ear Tuft & Cranial Brow -->
+      <polygon points="48,-220 76,-285 185,-325 135,-235" fill="#475569" />
+      <polygon points="185,-325 175,-205 135,-235" fill="#1e293b" />
+      <polygon points="48,-220 135,-235 175,-205 110,-165 0,-145" fill="#334155" />
+
+      <!-- Left Ear Tuft & Cranial Brow (Symmetrical) -->
+      <polygon points="-48,-220 -135,-235 -185,-325 -76,-285" fill="#334155" />
+      <polygon points="-185,-325 -135,-235 -175,-205" fill="#0f172a" />
+      <polygon points="-48,-220 0,-145 -110,-165 -175,-205 -135,-235" fill="#1e293b" />
+
+      <!-- === Facial Disc Facets (Right & Left) === -->
+      <polygon points="175,-205 222,-130 210,-25 155,-55 110,-165" fill="#475569" />
+      <polygon points="110,-165 155,-55 92,-20 38,-68 0,-145" fill="#1e293b" />
+      <polygon points="-175,-205 -110,-165 -155,-55 -210,-25 -222,-130" fill="#334155" />
+      <polygon points="-110,-165 0,-145 -38,-68 -92,-20 -155,-55" fill="#0f172a" />
+
+      <!-- === Predatory Almond Optics (Angled Slit Eyes - Right) === -->
+      <polygon points="42,-128 132,-162 162,-112 96,-92 38,-104" fill="#0b0f19" />
+      <polygon points="52,-124 128,-154 150,-116 95,-98" fill="url(#cyan-optic)" />
+      <!-- Vertical Slit Pupil & Specular Highlight -->
+      <polygon points="98,-146 112,-128 102,-102 88,-118" fill="#082f49" />
+      <polygon points="74,-134 88,-132 82,-120" fill="#e0f2fe" />
+
+      <!-- === Predatory Almond Optics (Angled Slit Eyes - Left) === -->
+      <polygon points="-42,-128 -38,-104 -96,-92 -162,-112 -132,-162" fill="#0b0f19" />
+      <polygon points="-52,-124 -95,-98 -150,-116 -128,-154" fill="url(#cyan-optic-r)" />
+      <!-- Vertical Slit Pupil & Specular Highlight -->
+      <polygon points="-98,-146 -88,-118 -102,-102 -112,-128" fill="#082f49" />
+      <polygon points="-74,-134 -82,-120 -88,-132" fill="#e0f2fe" />
+
+      <!-- === Hooked Geometric Owl Beak (Amber Gold Accent) === -->
+      <polygon points="0,-138 34,-96 0,-28 -34,-96" fill="#0f172a" />
+      <polygon points="0,-122 24,-90 0,-36" fill="url(#amber-beak)" />
+      <polygon points="0,-122 0,-36 -24,-90" fill="#d97706" />
+      <polygon points="0,-36 12,-58 0,-14 -12,-58" fill="#fbbf24" />
+
+      <!-- === Throat & Central Decision Core === -->
+      <polygon points="0,-14 48,18 92,-20 155,-55 110,65 0,95" fill="#334155" />
+      <polygon points="0,-14 0,95 -110,65 -155,-55 -92,-20 -48,18" fill="#1e293b" />
+
+      <!-- Central Reasoning Prism Core -->
+      <polygon points="0,95 62,175 0,265 -62,175" fill="#0f172a" />
+      <polygon points="0,112 46,175 0,248" fill="#00f5ff" />
+      <polygon points="0,112 0,248 -46,175" fill="#0284c7" />
+
+      <!-- === Folded Geometric Wings & Flanks (Right) === -->
+      <polygon points="155,-55 210,-25 285,85 205,115 110,65" fill="#475569" />
+      <polygon points="205,115 285,85 268,215 175,205 110,65" fill="#334155" />
+      <polygon points="110,65 175,205 95,295 62,175" fill="#1e293b" />
+      <polygon points="175,205 268,215 185,305 95,295" fill="#0f172a" />
+      <!-- Wing Cyan Edge Accents -->
+      <polygon points="210,-25 285,85 256,80" fill="#00f5ff" />
+      <polygon points="268,215 185,305 212,248" fill="#0284c7" />
+
+      <!-- === Folded Geometric Wings & Flanks (Left - Symmetrical) === -->
+      <polygon points="-155,-55 -110,65 -205,115 -285,85 -210,-25" fill="#334155" />
+      <polygon points="-205,115 -110,65 -175,205 -268,215 -285,85" fill="#1e293b" />
+      <polygon points="-110,65 -62,175 -95,295 -175,205" fill="#0f172a" />
+      <polygon points="-175,205 -95,295 -185,305 -268,215" fill="#0b0f19" />
+      <!-- Wing Cyan Edge Accents -->
+      <polygon points="-210,-25 -256,80 -285,85" fill="#0284c7" />
+      <polygon points="-268,215 -212,248 -185,305" fill="#00f5ff" />
+
+      <!-- === Tail Fin Vector === -->
+      <polygon points="0,265 62,175 95,295 48,350 0,368" fill="#334155" />
+      <polygon points="0,265 0,368 -48,350 -95,295 -62,175" fill="#1e293b" />
+      <polygon points="0,285 32,332 0,368 -32,332" fill="url(#cyan-optic)" />
+
+    </g>
+  </g>
+</svg>

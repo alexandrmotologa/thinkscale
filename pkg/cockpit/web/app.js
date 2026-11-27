@@ -249,7 +249,8 @@
     const rootY = height / 2;
     const stepCoords = new Map();
 
-    const parts = [];
+    const edgeParts = [];
+    const nodeParts = [];
     branches.forEach((br, bi) => {
       const by = padY + bi * rowHeight + rowHeight / 2;
       const brColor = statusColor(br.status);
@@ -258,16 +259,22 @@
 
       let fromX = rootX + 55;
       let fromY = rootY;
+      let isForkEdge = false;
       if (br.fork_from_step_id && stepCoords.has(br.fork_from_step_id)) {
         const anchor = stepCoords.get(br.fork_from_step_id);
-        fromX = anchor.x + 56;
-        fromY = anchor.y;
+        fromX = anchor.x;
+        fromY = anchor.y + 24;
+        isForkEdge = true;
       }
 
-      parts.push(`<path d="M ${fromX} ${fromY} C ${(fromX + startX) / 2} ${fromY}, ${(fromX + startX) / 2} ${by}, ${startX - 58} ${by}" fill="none" stroke="${brColor}" stroke-opacity="0.6" stroke-width="2" />`);
+      if (isForkEdge) {
+        edgeParts.push(`<path d="M ${fromX} ${fromY} C ${fromX} ${by}, ${(fromX + startX) / 2} ${by}, ${startX - 58} ${by}" fill="none" stroke="${brColor}" stroke-opacity="0.65" stroke-width="2" stroke-dasharray="5 3" />`);
+      } else {
+        edgeParts.push(`<path d="M ${fromX} ${fromY} C ${(fromX + startX) / 2} ${fromY}, ${(fromX + startX) / 2} ${by}, ${startX - 58} ${by}" fill="none" stroke="${brColor}" stroke-opacity="0.6" stroke-width="2" />`);
+      }
 
       const brSelected = state.selectedBranchId === br.id && !state.selectedStepId;
-      parts.push(renderSVGNode({
+      nodeParts.push(renderSVGNode({
         x: startX,
         y: by,
         w: 116,
@@ -288,8 +295,8 @@
           ? '#f87171'
           : (st.step_score >= 0.75 ? '#34d399' : '#fbbf24');
 
-        parts.push(`<line x1="${prevX}" y1="${by}" x2="${sx - 56}" y2="${by}" stroke="${stepColor}" stroke-width="2" stroke-opacity="0.7" />`);
-        parts.push(renderSVGNode({
+        edgeParts.push(`<line x1="${prevX}" y1="${by}" x2="${sx - 56}" y2="${by}" stroke="${stepColor}" stroke-width="2" stroke-opacity="0.7" />`);
+        nodeParts.push(renderSVGNode({
           x: sx,
           y: by,
           w: 112,
@@ -305,8 +312,8 @@
 
       if (br.candidate_answer) {
         const ax = startX + (steps.length + 1) * colWidth;
-        parts.push(`<line x1="${prevX}" y1="${by}" x2="${ax - 56}" y2="${by}" stroke="${brColor}" stroke-width="2" stroke-dasharray="4 3" />`);
-        parts.push(renderSVGNode({
+        edgeParts.push(`<line x1="${prevX}" y1="${by}" x2="${ax - 56}" y2="${by}" stroke="${brColor}" stroke-width="2" stroke-dasharray="4 3" />`);
+        nodeParts.push(renderSVGNode({
           x: ax,
           y: by,
           w: 116,
@@ -320,7 +327,7 @@
       }
     });
 
-    parts.push(renderSVGNode({
+    nodeParts.push(renderSVGNode({
       x: rootX,
       y: rootY,
       w: 110,
@@ -332,7 +339,7 @@
       dataAttr: '',
     }));
 
-    svg.innerHTML = parts.join('');
+    svg.innerHTML = edgeParts.join('') + nodeParts.join('');
     svg.querySelectorAll('[data-branch-id]').forEach((el) => {
       el.addEventListener('click', () => {
         state.selectedBranchId = el.getAttribute('data-branch-id');
@@ -499,7 +506,7 @@
         : 'Derived from live proxy sessions. Run Full Sweep for exact dataset ground-truth accuracy.';
 
     const w = 760, h = 380;
-    const ml = 62, mr = 28, mt = 24, mb = 48;
+    const ml = 68, mr = 36, mt = 36, mb = 48;
     const pw = w - ml - mr, ph = h - mt - mb;
 
     const toX = (savePct) => ml + Math.max(0, Math.min(100, savePct)) / 100 * pw;
@@ -523,12 +530,44 @@
       out += `<path d="${d}" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-dasharray="5 3" />`;
     }
 
+    // Track placed label boxes to stagger nearby points cleanly without overlap.
+    const placedLabels = [];
     pts.forEach((p) => {
       const cx = toX(p.token_savings_pct);
       const cy = toY(p.accuracy_pct);
       const fill = p.is_pareto_optimal ? '#34d399' : '#9aa8bc';
       out += `<circle cx="${cx}" cy="${cy}" r="${p.is_pareto_optimal ? 7 : 5}" fill="${fill}" stroke="#0b0f14" stroke-width="1.5" />`;
-      out += `<text x="${cx}" y="${cy - 11}" text-anchor="middle" fill="#eef3f9" font-size="11" font-family="Inter, sans-serif">${escapeHTML(p.label)}</text>`;
+
+      let anchor = 'middle';
+      let lx = cx;
+      if (p.token_savings_pct < 15) {
+        anchor = 'start';
+        lx = cx + 10;
+      } else if (p.token_savings_pct > 78) {
+        anchor = 'end';
+        lx = cx - 10;
+      }
+
+      const candidateOffsets = [-13, 20, -30, 38, -46, 54];
+      let ly = cy - 13;
+      const estW = Math.min(190, Math.max(80, p.label.length * 6.5));
+      for (const dy of candidateOffsets) {
+        const tryY = cy + dy;
+        if (tryY < 14 || tryY > h - mb - 6) continue;
+        const left = anchor === 'start' ? lx : (anchor === 'end' ? lx - estW : lx - estW / 2);
+        const right = left + estW;
+        const collides = placedLabels.some((b) =>
+          Math.max(0, Math.min(right, b.right) - Math.max(left, b.left)) > 4 &&
+          Math.abs(tryY - b.y) < 16
+        );
+        if (!collides) {
+          ly = tryY;
+          placedLabels.push({ left, right, y: tryY });
+          break;
+        }
+      }
+
+      out += `<text x="${lx}" y="${ly}" text-anchor="${anchor}" fill="#eef3f9" font-size="11" font-family="Inter, sans-serif">${escapeHTML(p.label)}</text>`;
 
       const tr = document.createElement('tr');
       tr.innerHTML = `

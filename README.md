@@ -1,8 +1,35 @@
-# thinkscale
+<p align="center">
+  <img src="docs/images/logo.png?raw=true" alt="thinkscale Owl Mascot Logo" width="136" style="border-radius: 24px;" />
+</p>
+
+<h1 align="center">thinkscale</h1>
+
+<p align="center">
+  <a href="https://github.com/alexandrmotologa/thinkscale/actions"><img src="https://img.shields.io/github/actions/workflow/status/alexandrmotologa/thinkscale/ci.yml?branch=main&style=flat-square" alt="CI Status" /></a>
+  <img src="https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27" />
+  <img src="https://img.shields.io/badge/Protocol-OpenAI%20%2F%20vLLM%20SSE-0ea5e9?style=flat-square" alt="OpenAI and vLLM SSE" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-34d399?style=flat-square" alt="MIT License" /></a>
+</p>
 
 `thinkscale` is an autonomous test-time compute optimizer and OpenAI-compatible reverse proxy written in Go. It estimates prompt complexity in under 2ms, scales reasoning token budgets dynamically, runs parallel Best-of-N or MCTS-lite rollouts for hard problems, prunes failing reasoning branches mid-stream using a step-level Process Reward Model (PRM), and short-circuits on early-exit consensus.
 
 The proxy ships as a single binary with an embedded Tree-of-Thoughts web cockpit on port 8181.
+
+## Live demo
+
+<p align="center">
+  <img src="docs/images/thinkscale_demo.gif?raw=true" alt="thinkscale Cockpit Live Demo" width="100%" />
+</p>
+
+## Cockpit showcase
+
+| Tree-of-Thoughts & PRM Inspector | Winner vs. Pruned Branch Diff |
+| :---: | :---: |
+| <img src="docs/images/thinkscale_cockpit_tree.png?raw=true" alt="Tree of Thoughts Visualizer" width="100%" /> | <img src="docs/images/thinkscale_branch_diff.png?raw=true" alt="Winner vs Pruned Branch Diff" width="100%" /> |
+
+| Empirical Pareto Frontier | Policy Tuner & Sub-2ms Hardness Probe | Responsive Mobile View (390px) |
+| :---: | :---: | :---: |
+| <img src="docs/images/thinkscale_pareto.png?raw=true" alt="Pareto Frontier Chart" width="100%" /> | <img src="docs/images/thinkscale_policy_probe.png?raw=true" alt="Runtime Policy and Hardness Probe" width="100%" /> | <img src="docs/images/thinkscale_mobile.png?raw=true" alt="Mobile Responsive Cockpit" width="210" /> |
 
 ## Why thinkscale
 
