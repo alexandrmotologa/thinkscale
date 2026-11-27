@@ -1,0 +1,12 @@
+{"id":"trivial-01","category":"factual","difficulty":"trivial","prompt":"What is the capital of France?","answer":"Paris"}
+{"id":"trivial-02","category":"factual","difficulty":"trivial","prompt":"Convert 100 degrees Celsius to Fahrenheit.","answer":"212"}
+{"id":"trivial-03","category":"formatting","difficulty":"trivial","prompt":"Return the JSON key-value pair for status ok.","answer":"{\"status\":\"ok\"}"}
+{"id":"trivial-04","category":"factual","difficulty":"trivial","prompt":"How many bits are in a byte?","answer":"8"}
+{"id":"medium-01","category":"arithmetic","difficulty":"medium","prompt":"A train travels 180 km in 2.5 hours. What is its average speed in km/h?","answer":"72"}
+{"id":"medium-02","category":"algebra","difficulty":"medium","prompt":"Solve for x: 3x + 14 = 5x - 6.","answer":"10"}
+{"id":"medium-03","category":"combinatorics","difficulty":"medium","prompt":"How many distinct permutations of the letters in LEVEL exist?","answer":"30"}
+{"id":"hard-01","category":"number_theory","difficulty":"hard","prompt":"Prove step by step and find the remainder when 7^2026 is divided by 100. Show modulo 4 and modulo 25 constraints.","answer":"49"}
+{"id":"hard-02","category":"algebra","difficulty":"hard","prompt":"Let a and b be positive integers such that a^2 - b^2 = 77 and a > b > 0. Find the minimum possible value of a + b and verify every constraint.","answer":"11"}
+{"id":"hard-03","category":"geometry","difficulty":"hard","prompt":"A right triangle has legs of length 9 and 12. Find the length of the altitude to the hypotenuse, expressed as a decimal.","answer":"7.2"}
+{"id":"hard-04","category":"algorithmic","difficulty":"hard","prompt":"Given an array of N integers, find the maximum subarray sum in O(N) time complexity and evaluate it on [-2, 1, -3, 4, -1, 2, 1, -5, 4]. Verify step by step.","answer":"6"}
+{"id":"hard-05","category":"logic","difficulty":"hard","prompt":"Solve the recurrence a_n = 2*a_{n-1} + 3 with a_0 = 1 and prove the closed form for a_5. Show all intermediate steps.","answer":"125"}

@@ -1,0 +1,24 @@
+# Binaries
+/thinkscale
+/thinkscale.exe
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Trace & benchmark outputs
+*.jsonl.bak
+/reports/*.json
+!/reports/.gitkeep
+
+# IDE & OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Test artifacts
+coverage.out
+coverage.html
